@@ -1,7 +1,8 @@
-"""Polymarket 采集：Gamma API（市场列表）+ CLOB API（价格历史）。"""
+"""Polymarket 采集：Gamma API（市场列表）+ data-api v2（价格历史）。"""
 
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import httpx
@@ -20,7 +21,7 @@ TOP_N = 50
 PRICE_TRACK_N = 20
 
 
-def _get_json(url: str, params: dict | None = None, timeout: int = 30) -> dict | list:
+def _get_json(url: str, params: dict | None = None, timeout: int = 15) -> dict | list:
     try:
         r = httpx.get(url, params=params, timeout=timeout)
         r.raise_for_status()
@@ -85,13 +86,13 @@ def collect() -> dict:
             log.exception("polymarket market %s failed", m.get("conditionId"))
 
     top = [m for m in markets if _token_ids(m)][:PRICE_TRACK_N]
-    for m in top:
-        for token_id in _token_ids(m)[:2]:
-            try:
-                stats["prices"] += _store_price_history(token_id)
-            except CollectError:
+    tokens = [token_id for m in top for token_id in _token_ids(m)[:2]]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for result in pool.map(_safe_store, tokens):
+            if result is None:
                 stats["errors"] += 1
-                log.exception("polymarket price %s failed", token_id)
+            else:
+                stats["prices"] += result
 
     record_source_health(
         "polymarket_gamma",
@@ -101,6 +102,14 @@ def collect() -> dict:
         coverage={"markets": stats["markets"], "price_tracked": len(top)},
     )
     return stats
+
+
+def _safe_store(token_id: str) -> int | None:
+    try:
+        return _store_price_history(token_id)
+    except CollectError:
+        log.exception("polymarket price %s failed", token_id)
+        return None
 
 
 def _store_price_history(token_id: str) -> int:
