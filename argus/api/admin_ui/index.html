@@ -47,7 +47,7 @@ pre{white-space:pre-wrap;word-break:break-all;color:var(--muted);font-size:12px}
 <main id="main"></main>
 <div id="toast"></div>
 <script>
-const TABS=[["overview","總覽"],["agents","Agents"],["predictions","預測"],["trades","交易"],["portfolio","組合"],["risk","風控"],["models","模型"],["research","研究"]];
+const TABS=[["overview","總覽"],["aie","AIE 自主"],["agents","Agents"],["predictions","預測"],["trades","交易"],["portfolio","組合"],["risk","風控"],["models","模型"],["research","研究"]];
 let tab="overview";
 const $=id=>document.getElementById(id);
 function esc(s){return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -116,6 +116,18 @@ async research(){
   const d=await api("research");
   return `<h2>研究假設</h2>${table(d.hypotheses,[["created_at","建立"],["research_id","ID"],["question","問題"],["status","狀態",cls],["created_by","來源"]])}
   <h2>實驗</h2>${table(d.experiments,[["ran_at","執行"],["research_id","假設"],["status","狀態",cls],["conclusion","結論"],["limitations","限制"],["results","結果",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}`;
+},
+async aie(){
+  const d=await api("aie");
+  const b=d.daily_brief;
+  const brief=b?`<h2>每日情報簡報（${esc(b.brief_date)}）</h2>`+(b.narrative?`<pre>${esc(b.narrative)}</pre>`:"")+(b.brief&&b.brief.sections?`<pre>${esc(JSON.stringify(b.brief.sections,null,1))}</pre>`:""):`<h2>每日情報簡報</h2><div class="empty">尚無簡報。</div>`;
+  return `<h2>檢測事件（統一事件庫，event_key 去重）</h2>${table(d.events,[["detected_at","檢測時間"],["kind","類型",cls],["category","類別"],["title","標題"],["importance","重要性",num],["confidence","信心",num],["status","狀態",cls],["related_assets","相關資產",v=>esc((v||[]).join(", "))]])}
+  <h2>研究計劃（自主立項）</h2>${table(d.research_plans,[["created_at","建立"],["origin","來源",cls],["priority","優先級",num],["question","問題"],["status","狀態",cls]])}
+  ${brief}
+  <h2>自我反思</h2>${table(d.reflections,[["created_at","時間"],["kind","類型"],["period","週期"],["summary","摘要"],["findings","發現",v=>"<pre>"+esc(JSON.stringify(v,null,1))+"</pre>"]])}
+  <h2>Agent 評分卡（最新週期）</h2>${table(d.scorecards,[["agent_id","Agent"],["period","週期"],["score","分數",num],["metrics","指標",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}
+  <h2>知識圖譜邊（未驗證=hypothesis）</h2>${table(d.knowledge_edges,[["created_at","建立"],["src_id","源"],["relation","關係",cls],["dst_id","目標"],["confidence","信心",num],["status","狀態",cls],["evidence","證據",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}
+  <h2>改進提案（僅建議，不自動改動生產模型/風控）</h2>${table(d.improvements,[["created_at","建立"],["kind","類型",cls],["priority","優先級",num],["proposal","提案"],["status","狀態",cls],["evidence","依據",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}`;
 }};
 
 async function render(){
@@ -132,7 +144,7 @@ async function runJob(job){
   toast("正在執行 "+job+" …");
   try{const r=await api("run-job",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({job})});toast(job+" → "+JSON.stringify(r.result))}catch(e){toast(job+" 失敗："+e.message)}
 }
-const JOBS=["fred","equity","crypto_klines","crypto_derivatives","coingecko","polymarket","news","metals","predictions","evaluate","paper","risk_check","agents","backtests","rd","quality","publish","backup"];
+const JOBS=["fred","equity","crypto_klines","crypto_derivatives","coingecko","polymarket","news","metals","predictions","evaluate","paper","risk_check","agents","aie","backtests","rd","quality","publish","backup"];
 $("nav").innerHTML=TABS.map(([t,n])=>`<button data-t="${t}" onclick="tab='${t}';render()">${n}</button>`).join("")+
   `<span style="flex:1"></span><select onchange="if(this.value){runJob(this.value);this.value=''}"><option value="">手動執行任務…</option>${JOBS.map(j=>`<option value="${j}">${j}</option>`).join("")}</select>`;
 setInterval(()=>{$("clock").textContent=new Date().toISOString().slice(0,19).replace("T"," ")+" UTC"},1000);

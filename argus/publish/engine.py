@@ -52,6 +52,8 @@ def publish() -> dict:
             "risk": _risk(s),
             "research": _research(s),
             "models": _models(s),
+            "aie": _aie(s),
+            "daily_brief": _daily_brief(s),
         }
 
     data_dir = REPO_DIR / "data"
@@ -76,7 +78,7 @@ def publish() -> dict:
     (data_dir / "news" / "latest.json").write_text(
         json.dumps(snapshot["news"], ensure_ascii=False, indent=1, default=str), encoding="utf-8"
     )
-    for name in ("agents", "predictions", "portfolio", "risk", "research", "models"):
+    for name in ("agents", "predictions", "portfolio", "risk", "research", "models", "aie", "daily_brief"):
         (data_dir / "intelligence" / f"{name}.json").write_text(
             json.dumps(snapshot[name], ensure_ascii=False, indent=1, default=str), encoding="utf-8"
         )
@@ -92,13 +94,14 @@ def publish() -> dict:
 
     return {
         "published_at": generated_at,
-        "files": 13,
+        "files": 15,
         "equity_symbols": len(snapshot["markets"]["equity"]),
         "crypto_symbols": len(snapshot["markets"]["crypto"]),
         "polymarket_markets": len(snapshot["polymarket"]),
         "news_items": len(snapshot["news"]),
         "agents": len(snapshot["agents"]["reports"]),
         "predictions": len(snapshot["predictions"]["recent"]),
+        "aie_events": len(snapshot["aie"]["events"]),
     }
 
 
@@ -499,6 +502,75 @@ def _models(s) -> dict:
         for r in s.execute(text("select ran_at, strategy_id, mode, period, metrics from backtest_runs order by ran_at desc limit 40"))
     ]
     return {"models": models, "versions": versions, "backtests": backtests}
+
+
+def _aie(s) -> dict:
+    """ARGUS 2.0 AIE 快照：事件、研究计划、反思、评分卡、知识图谱边、改进提案。"""
+    events = [
+        {"event_key": r.event_key, "title": r.title, "category": r.category, "kind": r.kind,
+         "importance": r.importance, "confidence": r.confidence, "status": r.status,
+         "detected_at": r.detected_at.isoformat() if r.detected_at else None,
+         "related_assets": list(r.related_assets or []), "source": r.source}
+        for r in s.execute(
+            text("select event_key, title, category, kind, importance, confidence, status, detected_at, "
+                 "related_assets, source from detected_events order by detected_at desc limit 60")
+        )
+    ]
+    plans = [
+        {"plan_id": r.plan_id, "question": r.question, "origin": r.origin, "priority": r.priority,
+         "status": r.status, "created_at": r.created_at.isoformat()}
+        for r in s.execute(
+            text("select plan_id, question, origin, priority, status, created_at from research_plans "
+                 "order by priority desc, created_at desc limit 30")
+        )
+    ]
+    reflections = [
+        {"period": r.period.isoformat(), "kind": r.kind, "summary": r.summary,
+         "narrative": r.narrative, "findings": r.findings,
+         "created_at": r.created_at.isoformat()}
+        for r in s.execute(
+            text("select period, kind, summary, narrative, findings, created_at from reflections "
+                 "order by created_at desc limit 14")
+        )
+    ]
+    scorecards = [
+        {"agent_id": r.agent_id, "period": r.period.isoformat(), "score": r.score, "metrics": r.metrics}
+        for r in s.execute(
+            text("select agent_id, period, score, metrics from agent_scorecards "
+                 "where period = (select max(period) from agent_scorecards) order by score desc nulls last")
+        )
+    ]
+    edges = [
+        {"src": f"{r.src_type}:{r.src_id}", "relation": r.relation, "dst": f"{r.dst_type}:{r.dst_id}",
+         "confidence": r.confidence, "status": r.status, "evidence": r.evidence,
+         "created_at": r.created_at.isoformat()}
+        for r in s.execute(
+            text("select src_type, src_id, relation, dst_type, dst_id, confidence, status, evidence, created_at "
+                 "from knowledge_graph_edges order by created_at desc limit 40")
+        )
+    ]
+    improvements = [
+        {"kind": r.kind, "proposal": r.proposal, "priority": r.priority, "status": r.status,
+         "evidence": r.evidence, "created_at": r.created_at.isoformat()}
+        for r in s.execute(
+            text("select kind, proposal, priority, status, evidence, created_at from improvement_actions "
+                 "order by priority desc, created_at desc limit 30")
+        )
+    ]
+    return {"generated_at": datetime.now(timezone.utc).isoformat(),
+            "events": events, "research_plans": plans, "reflections": reflections,
+            "scorecards": scorecards, "knowledge_edges": edges, "improvements": improvements}
+
+
+def _daily_brief(s) -> dict:
+    row = s.execute(
+        text("select brief_date, created_at, brief, narrative from daily_briefs "
+             "order by brief_date desc limit 1")
+    ).one_or_none()
+    if row is None:
+        return {"brief_date": None, "note": "尚无每日简报——AIE 循环运行后自动生成"}
+    return {"brief_date": row.brief_date.isoformat(), "created_at": row.created_at.isoformat(),
+            "narrative": row.narrative, "sections": (row.brief or {}).get("sections", {})}
 
 
 def _git_push(generated_at: str) -> None:

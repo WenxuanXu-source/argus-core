@@ -151,6 +151,14 @@ def run_rd(force: bool = False) -> str:
     return run_idempotent("rd.cycle", _key("rd", now, "%Y-%W", force), fn)
 
 
+def run_aie(force: bool = False) -> str:
+    """ARGUS 2.0 自主智能引擎（AIE）每日循环：观察→事件检测→发现→评估→计划→反思→评分→改进→简报。"""
+    from argus.autonomous_intelligence import orchestrator
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("aie.cycle", _key("aie", now, "%Y-%m-%d", force), lambda: orchestrator.run_cycle(force=force))
+
+
 CATCHUP = [
     run_fred,
     run_equity,
@@ -168,6 +176,7 @@ CATCHUP = [
     run_paper,
     run_agents,
     run_rd,
+    run_aie,
     run_publish,
     run_backup,
 ]
@@ -209,4 +218,5 @@ def register(sched: BackgroundScheduler) -> None:
     sched.add_job(run_risk_check, IntervalTrigger(hours=1), id="job.risk_check", replace_existing=True)
     sched.add_job(run_backtests, CronTrigger(day_of_week="sun", hour=2, minute=0), id="job.backtests", replace_existing=True)
     sched.add_job(run_agents, CronTrigger(hour=0, minute=30), id="job.agents", replace_existing=True)
+    sched.add_job(run_aie, CronTrigger(hour=1, minute=15), id="job.aie", replace_existing=True)
     sched.add_job(run_rd, CronTrigger(day_of_week="sat", hour=3, minute=0), id="job.rd", replace_existing=True)

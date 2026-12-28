@@ -194,6 +194,45 @@ def research() -> dict:
     return {"hypotheses": hyps, "experiments": exps}
 
 
+@router.get("/api/aie")
+def aie() -> dict:
+    """ARGUS 2.0 自主智能引擎状态：事件、研究计划、反思、评分卡、知识图谱、改进提案、每日简报。"""
+    with SessionLocal() as s:
+        events = _rows(s, """
+            select event_key, title, category, kind, importance, confidence, status,
+                   related_assets, source, detected_at
+            from detected_events order by detected_at desc limit 40
+        """)
+        plans = _rows(s, """
+            select plan_id, question, origin, priority, status, created_at
+            from research_plans order by priority desc, created_at desc limit 25
+        """)
+        reflections = _rows(s, """
+            select period, kind, summary, narrative, findings, created_at
+            from reflections order by created_at desc limit 10
+        """)
+        scorecards = _rows(s, """
+            select agent_id, period, score, metrics from agent_scorecards
+            where period = (select max(period) from agent_scorecards)
+            order by score desc nulls last
+        """)
+        edges = _rows(s, """
+            select src_type, src_id, relation, dst_type, dst_id, confidence, status, evidence, created_at
+            from knowledge_graph_edges order by created_at desc limit 30
+        """)
+        improvements = _rows(s, """
+            select kind, proposal, priority, status, evidence, created_at
+            from improvement_actions order by priority desc, created_at desc limit 25
+        """)
+        brief = _rows(s, """
+            select brief_date, created_at, narrative, brief from daily_briefs
+            order by brief_date desc limit 1
+        """)
+    return {"events": events, "research_plans": plans, "reflections": reflections,
+            "scorecards": scorecards, "knowledge_edges": edges, "improvements": improvements,
+            "daily_brief": brief[0] if brief else None}
+
+
 class RunJobReq(BaseModel):
     job: str
 
@@ -201,7 +240,7 @@ class RunJobReq(BaseModel):
 ALLOWED_JOBS = {
     "fred", "equity", "crypto_klines", "crypto_derivatives", "coingecko", "polymarket",
     "news", "metals", "publish", "backup", "quality", "storage",
-    "agents", "predictions", "evaluate", "paper", "risk_check", "backtests", "rd",
+    "agents", "predictions", "evaluate", "paper", "risk_check", "backtests", "rd", "aie",
 }
 
 
