@@ -5,6 +5,7 @@
 
 import hashlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import feedparser
@@ -33,45 +34,12 @@ FEEDS: dict[str, tuple[str, str]] = {
 
 def collect() -> dict:
     stats = {"feeds": len(FEEDS), "items": 0, "errors": 0}
-    for url, (source, category) in FEEDS.items():
-        try:
-            r = httpx.get(url, timeout=30, follow_redirects=True)
-            r.raise_for_status()
-            parsed = feedparser.parse(r.content)
-            if parsed.bozo and not parsed.entries:
-                raise ValueError(f"parse error: {parsed.bozo_exception}")
-            rows = []
-            for e in parsed.entries:
-                link = e.get("link") or e.get("id")
-                if not link:
-                    continue
-                pub = None
-                for field in ("published_parsed", "updated_parsed"):
-                    t = e.get(field)
-                    if t:
-                        pub = datetime(*t[:6], tzinfo=timezone.utc)
-                        break
-                rows.append(
-                    {
-                        "url_hash": hashlib.sha256(link.encode()).hexdigest(),
-                        "url": link,
-                        "title": (e.get("title") or "")[:500],
-                        "source": source,
-                        "author": e.get("author"),
-                        "published_at": pub,
-                        "category": category,
-                        "summary": (e.get("summary") or "")[:2000],
-                        "importance": 0,
-                    }
-                )
-            if rows:
-                with SessionLocal() as s:
-                    s.execute(pg_insert(NewsItem).values(rows).on_conflict_do_nothing())
-                    s.commit()
-            stats["items"] += len(rows)
-        except Exception as exc:
-            stats["errors"] += 1
-            log.warning("feed %s failed: %s", url, exc)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for result in pool.map(_fetch_feed, FEEDS.items()):
+            if result is None:
+                stats["errors"] += 1
+            else:
+                stats["items"] += result
 
     record_source_health(
         SOURCE_ID,
@@ -81,3 +49,45 @@ def collect() -> dict:
         coverage={"feeds": len(FEEDS)},
     )
     return stats
+
+
+def _fetch_feed(item: tuple[str, tuple[str, str]]) -> int | None:
+    url, (source, category) = item
+    try:
+        r = httpx.get(url, timeout=15, follow_redirects=True)
+        r.raise_for_status()
+        parsed = feedparser.parse(r.content)
+        if parsed.bozo and not parsed.entries:
+            raise ValueError(f"parse error: {parsed.bozo_exception}")
+        rows = []
+        for e in parsed.entries:
+            link = e.get("link") or e.get("id")
+            if not link:
+                continue
+            pub = None
+            for field in ("published_parsed", "updated_parsed"):
+                t = e.get(field)
+                if t:
+                    pub = datetime(*t[:6], tzinfo=timezone.utc)
+                    break
+            rows.append(
+                {
+                    "url_hash": hashlib.sha256(link.encode()).hexdigest(),
+                    "url": link,
+                    "title": (e.get("title") or "")[:500],
+                    "source": source,
+                    "author": e.get("author"),
+                    "published_at": pub,
+                    "category": category,
+                    "summary": (e.get("summary") or "")[:2000],
+                    "importance": 0,
+                }
+            )
+        if rows:
+            with SessionLocal() as s:
+                s.execute(pg_insert(NewsItem).values(rows).on_conflict_do_nothing())
+                s.commit()
+        return len(rows)
+    except Exception as exc:
+        log.warning("feed %s failed: %s", url, exc)
+        return None
