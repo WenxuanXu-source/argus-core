@@ -11,6 +11,25 @@ import pathlib
 
 BASE = pathlib.Path(r"F:\Xu Wenxuan\All Files Main Files\BnKnSystem")
 
+# URL_MODE:
+#   "namespace" —— 用户主站 www.wenxuanxu.uk 的自定义域名延伸到项目路径（www.wenxuanxu.uk/<repo>/），
+#                  无需任何 DNS 改动，Pages 已 built，立即 200。当前默认。
+#   "githubio"  —— wenxuanxu-source.github.io/<repo>/，会 301 跳到 namespace URL（多一跳）
+#   "custom"    —— 每个站点独立子域名（argus.wenxuanxu.uk 等）：需先在 Cloudflare 为各子域加
+#                  CNAME 指向 wenxuanxu-source.github.io，再运行 scripts/cloudflare_dns.py
+GITHUB_OWNER = "wenxuanxu-source"
+NAMESPACE_DOMAIN = "www.wenxuanxu.uk"
+URL_MODE = "namespace"
+
+
+def active_url(folder: str, domain: str) -> str:
+    if URL_MODE == "custom":
+        return f"https://{domain}"
+    if URL_MODE == "githubio":
+        return f"https://{GITHUB_OWNER}.github.io/{folder}/"
+    return f"https://{NAMESPACE_DOMAIN}/{folder}/"
+
+
 SITES = [
     ("BnKnArgus", "argus.wenxuanxu.uk", "ARGUS 總覽", "ARGUS Overview"),
     ("BnKnMarkets", "markets.wenxuanxu.uk", "市場數據", "Markets"),
@@ -276,7 +295,7 @@ function build(){
   document.title=(LANG==="zh"?me[2]:me[3])+" · ARGUS";
   $("h1").innerHTML=`<span class="mark">ARGUS</span> · ${esc(LANG==="zh"?me[2]:me[3])}`;
   $("#intro").textContent=LANG==="zh"?CONFIG.intro_zh:CONFIG.intro_en;
-  $("#nav").innerHTML=SITES.map(s=>`<a href="https://${s[1]}" class="${s[0]===SITE?"cur":""}">${esc(LANG==="zh"?s[2]:s[3])}</a>`).join("");
+  $("#nav").innerHTML=SITES.map(s=>`<a href="${s[1]}" class="${s[0]===SITE?"cur":""}">${esc(LANG==="zh"?s[2]:s[3])}</a>`).join("");
   $("#main").innerHTML=CONFIG.panels.map((p,i)=>`<section><h2>${esc(LANG==="zh"?p.title_zh:p.title_en)}</h2><div class="panel" id="p${i}"><div class="empty">…</div></div></section>`).join("");
   CONFIG.panels.forEach((p,i)=>renderPanel(document.querySelectorAll("section")[i],p));
   $("#zh").className=LANG==="zh"?"on":"";$("#en").className=LANG==="en"?"on":"";
@@ -309,7 +328,8 @@ PAGE = """<!DOCTYPE html>
 
 
 def main() -> None:
-    sites_json = json.dumps(SITES, ensure_ascii=False)
+    sites_js = [[folder, active_url(folder, domain), tz, te] for folder, domain, tz, te in SITES]
+    sites_json = json.dumps(sites_js, ensure_ascii=False)
     for folder, domain, title_zh, title_en in SITES:
         cfg = SITE_CONFIG[folder]
         out = BASE / folder
@@ -320,9 +340,13 @@ def main() -> None:
               .replace("__CONFIG_JSON__", json.dumps(cfg, ensure_ascii=False)))
         html = PAGE.format(title=title_zh, css=CSS, js=js)
         (out / "index.html").write_text(html, encoding="utf-8")
-        (out / "CNAME").write_text(domain + "\n", encoding="utf-8")
+        if URL_MODE == "custom":
+            (out / "CNAME").write_text(domain + "\n", encoding="utf-8")
+        else:
+            if (out / "CNAME").exists():
+                (out / "CNAME").unlink()
         (out / ".nojekyll").write_text("", encoding="utf-8")
-        print("generated", out, "->", domain)
+        print("generated", out, "->", active_url(folder, domain))
 
 
 if __name__ == "__main__":
