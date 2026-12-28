@@ -9,6 +9,7 @@ from datetime import date
 import pandas as pd
 import yfinance as yf
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from argus.collectors.base import CollectError, record_source_health, utcnow
 from argus.db.models import MacroObservation, MacroSeries
@@ -60,13 +61,13 @@ def collect() -> dict:
             val = float(close)
             if latest.get(od) == val:
                 continue
-            s.add(
-                MacroObservation(
-                    series_id=SERIES_ID,
-                    obs_date=od,
-                    value=val,
-                    release_date=od,
-                    vintage_date=today,
+            # 金价为实时行情而非修订序列：同日重采时覆盖最新 vintage 行
+            s.execute(
+                pg_insert(MacroObservation)
+                .values(series_id=SERIES_ID, obs_date=od, value=val, release_date=od, vintage_date=today)
+                .on_conflict_do_update(
+                    constraint="macro_observations_pkey",
+                    set_={"value": val, "release_date": od},
                 )
             )
             latest[od] = val

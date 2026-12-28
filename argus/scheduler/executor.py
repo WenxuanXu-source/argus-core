@@ -5,12 +5,24 @@ import traceback
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from argus.db.models import SystemLog, Task
 from argus.db.session import SessionLocal
 
 log = logging.getLogger("argus.scheduler")
+
+
+def reset_stale_running() -> int:
+    """进程重启后清理僵尸 running 任务（上个实例被杀时遗留）。"""
+    with SessionLocal() as s:
+        result = s.execute(
+            update(Task)
+            .where(Task.status == "running")
+            .values(status="error", finished_at=utcnow())
+        )
+        s.commit()
+        return result.rowcount or 0
 
 
 def utcnow() -> datetime:

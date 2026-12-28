@@ -7,6 +7,7 @@ from argus.config import settings
 from argus.db.migrate import migrate
 from argus.scheduler.engine import shutdown as sched_shutdown
 from argus.scheduler.engine import start as sched_start
+from argus.scheduler.executor import reset_stale_running
 from argus.scheduler.jobs import catch_up_all
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -14,6 +15,9 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 
 def main() -> None:
     migrate()
+    stale = reset_stale_running()
+    if stale:
+        logging.getLogger("argus").warning("reset %d stale running tasks", stale)
     sched = sched_start()
 
     def _catch_up() -> None:

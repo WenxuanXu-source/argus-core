@@ -7,8 +7,10 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from argus.backup import engine as backup
 from argus.collectors import crypto, equity, fred, metals, news, polymarket
 from argus.processing import quality
+from argus.publish import engine as publish
 from argus.scheduler.executor import run_idempotent
 
 log = logging.getLogger("argus.scheduler.jobs")
@@ -60,6 +62,16 @@ def run_metals() -> str:
     return run_idempotent("collect.metals", _key("metals", now, "%Y-%m-%d"), metals.collect)
 
 
+def run_publish() -> str:
+    now = datetime.now(timezone.utc)
+    return run_idempotent("system.publish", _key("publish", now, "%Y-%m-%dT%H:%M"), publish.publish)
+
+
+def run_backup() -> str:
+    now = datetime.now(timezone.utc)
+    return run_idempotent("system.backup", _key("backup", now, "%Y-%m-%d"), backup.backup)
+
+
 def run_quality() -> str:
     now = datetime.now(timezone.utc)
     return run_idempotent("system.quality", _key("quality", now, "%Y-%m-%dT%H"), quality.check_all)
@@ -79,6 +91,8 @@ CATCHUP = [
     run_polymarket,
     run_news,
     run_metals,
+    run_publish,
+    run_backup,
     run_quality,
     run_storage_status,
 ]
@@ -107,5 +121,9 @@ def register(sched: BackgroundScheduler) -> None:
     )
     sched.add_job(run_news, IntervalTrigger(minutes=30), id="job.news", replace_existing=True)
     sched.add_job(run_metals, IntervalTrigger(hours=12), id="job.metals", replace_existing=True)
+    sched.add_job(run_publish, IntervalTrigger(minutes=30), id="job.publish", replace_existing=True)
+    sched.add_job(
+        run_backup, CronTrigger(hour=16, minute=0), id="job.backup", replace_existing=True
+    )
     sched.add_job(run_quality, IntervalTrigger(hours=1), id="job.quality", replace_existing=True)
     sched.add_job(run_storage_status, IntervalTrigger(hours=1), id="job.storage", replace_existing=True)
