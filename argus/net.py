@@ -1,0 +1,51 @@
+"""网络配置：读取 Windows 系统代理并清洗 NO_PROXY。
+
+httpx 无法解析 NO_PROXY 中的裸 IPv6 地址（如 ::1）会抛 InvalidURL；
+统一在此清洗，并显式提供系统代理地址给 httpx（trust_env 默认开启）。
+"""
+
+import logging
+import os
+import winreg
+
+log = logging.getLogger("argus.net")
+
+_configured = False
+
+
+def _read_windows_proxy() -> str | None:
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ) as key:
+            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+        if not enabled or not server:
+            return None
+        # 常见形式 "http=host:port;https=host:port" 或 "host:port"
+        parts = {}
+        for chunk in server.split(";"):
+            if "=" in chunk:
+                k, v = chunk.split("=", 1)
+                parts[k] = v
+            else:
+                parts["default"] = chunk
+        return parts.get("https") or parts.get("http") or parts.get("default")
+    except OSError:
+        return None
+
+
+def configure_network() -> None:
+    global _configured
+    if _configured:
+        return
+    _configured = True
+    proxy = _read_windows_proxy()
+    if proxy:
+        url = proxy if "://" in proxy else f"http://{proxy}"
+        os.environ.setdefault("HTTP_PROXY", url)
+        os.environ.setdefault("HTTPS_PROXY", url)
+        log.info("using system proxy %s", url)
+    # 清洗：移除裸 IPv6 与方括号形式，httpx 只支持域名/IPv4/带括号 IPv6（其解析仍有 bug，直接排除）
+    os.environ["NO_PROXY"] = "localhost,127.0.0.1,127.0.0.0/8"

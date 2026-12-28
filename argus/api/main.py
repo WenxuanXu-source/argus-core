@@ -2,11 +2,13 @@ import time
 from datetime import datetime, timezone
 
 from fastapi import FastAPI
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from argus import __version__
 from argus.config import settings
-from argus.db.session import engine
+from argus.db.models import SourceHealth, Task
+from argus.db.session import engine, SessionLocal
+from argus.scheduler.engine import scheduler
 from argus.storage import find_data_volume
 
 STARTED_AT = time.time()
@@ -26,6 +28,28 @@ def health() -> dict:
         db_error = str(exc)
 
     storage = find_data_volume()
+
+    recent_tasks, recent_errors = [], []
+    sources = []
+    try:
+        with SessionLocal() as s:
+            rows = s.execute(select(Task).order_by(Task.task_id.desc()).limit(10)).scalars()
+            recent_tasks = [
+                {"kind": t.kind, "status": t.status, "key": t.idempotency_key}
+                for t in rows
+            ]
+            err_rows = s.execute(select(Task).where(Task.status == "error").order_by(Task.task_id.desc()).limit(5)).scalars()
+            recent_errors = [{"kind": t.kind, "key": t.idempotency_key} for t in err_rows]
+            latest = {}
+            for h in s.execute(select(SourceHealth).order_by(SourceHealth.checked_at)).scalars():
+                latest[h.source_id] = h
+            sources = [
+                {"source": sid, "status": h.status, "last_update": (h.last_update or h.checked_at).isoformat()}
+                for sid, h in latest.items()
+            ]
+    except Exception:
+        pass
+
     return {
         "system": "ARGUS Core",
         "version": __version__,
@@ -37,5 +61,9 @@ def health() -> dict:
             "root": str(storage.root) if storage.root else None,
             "degraded_reason": storage.degraded_reason,
         },
+        "scheduler": {"running": scheduler is not None and scheduler.running},
         "live_trading_enabled": settings.live_trading_enabled,
+        "recent_tasks": recent_tasks,
+        "recent_task_errors": recent_errors,
+        "data_sources": sources,
     }

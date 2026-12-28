@@ -22,7 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 quant = ["scipy", "scikit-learn", "statsmodels", "arch", "xgboost", "lightgbm"]
-collect = ["yfinance", "feedparser"]
+collect = ["yfinance>=0.2", "feedparser>=6"]
 dev = ["pytest", "pytest-asyncio", "ruff"]
 
 [tool.setuptools.packages.find]

@@ -31,3 +31,8 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# 必须在任何 httpx 请求前完成：清洗 NO_PROXY 并显式提供系统代理
+from argus.net import configure_network  # noqa: E402
+
+configure_network()
