@@ -218,11 +218,12 @@ def main() -> None:
     from fastapi import FastAPI
 
     app = FastAPI(title="ARGUS×PANOPTES Integration Bridge")
+    started_at = time.time()
 
     @app.get("/api/v1/health")
     def health():
         return {"system": "ARGUS Integration Bridge", "panoptes_api": PANOPTES_API,
-                "key_configured": bool(PANOPTES_KEY), "uptime": int(time.time())}
+                "key_configured": bool(PANOPTES_KEY), "uptime": int(time.time() - started_at)}
 
     @app.get("/api/v1/status")
     def status():
