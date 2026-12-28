@@ -1,0 +1,33 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+CORE_DIR = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = CORE_DIR.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=CORE_DIR / ".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    argus_db_url: str = "postgresql+psycopg://argus:argus@127.0.0.1:5432/argus"
+    argus_data_volume: str = "H:"
+    argus_api_host: str = "127.0.0.1"
+    argus_api_port: int = 8700
+    ollama_url: str = "http://localhost:11434"
+    github_owner: str = "WenxuanXu-source"
+    github_pat: str = ""
+    fred_api_key: str = ""
+    live_trading_enabled: bool = False
+
+    @property
+    def workspace_dir(self) -> Path:
+        return WORKSPACE_DIR
+
+    @property
+    def var_dir(self) -> Path:
+        return WORKSPACE_DIR / "var"
+
+
+settings = Settings()
