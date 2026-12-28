@@ -15,6 +15,10 @@ STARTED_AT = time.time()
 
 app = FastAPI(title="ARGUS Core API", version=__version__)
 
+from argus.api.admin import router as admin_router  # noqa: E402
+
+app.include_router(admin_router)
+
 
 @app.get("/api/v1/health")
 def health() -> dict:

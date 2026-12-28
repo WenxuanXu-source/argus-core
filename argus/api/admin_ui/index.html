@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARGUS 管理端</title>
+<style>
+:root{--bg:#0a0a0c;--panel:#131318;--border:#26262e;--text:#e8e6e3;--muted:#8b8a93;--purple:#9a6bff;--gold:#e9c46a;--red:#e5484d;--green:#46a758}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.55 Georgia,"Palatino Linotype","Noto Serif TC",serif}
+header{display:flex;align-items:center;gap:16px;padding:18px 24px;border-bottom:1px solid var(--border)}
+header h1{font-size:20px;letter-spacing:.06em;color:var(--gold)}
+header .sub{color:var(--muted);font-size:12px}
+nav{display:flex;flex-wrap:wrap;gap:4px;padding:10px 24px;border-bottom:1px solid var(--border)}
+nav button{background:none;border:1px solid transparent;color:var(--muted);padding:6px 14px;cursor:pointer;font:inherit;border-radius:6px}
+nav button.active{color:var(--purple);border-color:var(--purple)}
+main{padding:20px 24px;max-width:1280px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:18px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px}
+.card .k{color:var(--muted);font-size:12px}
+.card .v{font-size:20px;margin-top:2px}
+table{width:100%;border-collapse:collapse;margin:8px 0 20px;font-size:13px}
+th{color:var(--muted);text-align:left;font-weight:normal;border-bottom:1px solid var(--border);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid #1b1b21;padding:6px 8px;vertical-align:top}
+tr:hover td{background:#16161c}
+.ok{color:var(--green)}.warn,.degraded{color:var(--gold)}.err,.error,.critical{color:var(--red)}
+h2{font-size:16px;color:var(--purple);margin:18px 0 6px;letter-spacing:.04em}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.actions button,.actions select{background:var(--panel);border:1px solid var(--border);color:var(--text);padding:7px 12px;border-radius:6px;cursor:pointer;font:inherit}
+.actions button:hover{border-color:var(--purple)}
+.actions button.danger{border-color:var(--red);color:var(--red)}
+.empty{color:var(--muted);font-style:italic;padding:14px 0}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;border:1px solid var(--border);font-size:12px}
+.badge.armed{border-color:var(--red);color:var(--red)}
+.badge.safe{border-color:var(--green);color:var(--green)}
+pre{white-space:pre-wrap;word-break:break-all;color:var(--muted);font-size:12px}
+#toast{position:fixed;bottom:20px;right:20px;background:var(--panel);border:1px solid var(--purple);padding:10px 16px;border-radius:8px;display:none;max-width:400px}
+</style>
+</head>
+<body>
+<header>
+  <h1>ARGUS · 管理端</h1>
+  <span class="sub" id="clock"></span>
+  <span class="sub" id="ksbadge"></span>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<div id="toast"></div>
+<script>
+const TABS=[["overview","總覽"],["agents","Agents"],["predictions","預測"],["trades","交易"],["portfolio","組合"],["risk","風控"],["models","模型"],["research","研究"]];
+let tab="overview";
+const $=id=>document.getElementById(id);
+function esc(s){return String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";setTimeout(()=>t.style.display="none",4000)}
+async function api(path,opt){const r=await fetch("/admin/api/"+path,opt);if(!r.ok)throw new Error((await r.text()).slice(0,200));return r.json()}
+function table(rows,cols){if(!rows||!rows.length)return'<div class="empty">尚無資料（Empty State）—— 系統運行後自動填充。</div>';
+  return "<table><tr>"+cols.map(c=>"<th>"+esc(c[1])+"</th>").join("")+"</tr>"+
+    rows.map(r=>"<tr>"+cols.map(c=>{let v=c[2]?c[2](r[c[0]],r):r[c[0]];return"<td>"+(v==null?'<span class="empty">—</span>':v)}).join("")+"</tr>").join("")+"</table>"}
+const num=v=>v==null?null:(typeof v==="number"?v.toLocaleString("en-US",{maximumFractionDigits:4}):esc(v));
+const cls=v=>`<span class="${esc(v)}">${esc(v)}</span>`;
+
+const VIEWS={
+async overview(){
+  const d=await api("overview");
+  const cards=Object.entries(d.counts).filter(([,v])=>v!=null).map(([k,v])=>`<div class="card"><div class="k">${esc(k)}</div><div class="v">${num(v)}</div></div>`).join("");
+  $("ksbadge").innerHTML=d.kill_switch?`<span class="badge ${d.kill_switch.armed?"armed":"safe"}">Kill Switch: ${d.kill_switch.armed?"已觸發":"正常"}</span>`:"";
+  return `<div class="grid">${cards}</div>
+  <h2>資料源健康</h2>${table(d.source_health,[["source_id","來源"],["status","狀態",cls],["last_update","最後更新"],["missing","缺失"]])}
+  <h2>最近任務</h2>${table(d.recent_tasks,[["kind","任務"],["status","狀態",cls],["started_at","開始"],["finished_at","結束"]])}`;
+},
+async agents(){
+  const d=await api("agents");
+  return `<h2>Agent 清單（11）</h2>${table(d.agents,[["agent_id","ID"],["name","名稱"],["role","角色"],["status","狀態",cls]])}
+  <h2>各 Agent 最近運行</h2>${table(d.latest_run_per_agent,[["agent_id","Agent"],["task","任務"],["status","狀態",cls],["started_at","開始"],["finished_at","結束"],["output_ref","輸出"]])}
+  <h2>最近運行日誌（節選）</h2>${table(d.recent_runs,[["agent_id","Agent"],["status","狀態",cls],["started_at","開始"],["log_excerpt","日誌",v=>"<pre>"+esc(v)+"</pre>"]])}`;
+},
+async predictions(){
+  const d=await api("predictions");
+  return `<h2>模型彙總</h2>${table(d.by_model,[["model_id","模型"],["n","已評估數"],["mean_brier","平均 Brier"],["hits","方向命中"]])}
+  <h2>校準桶</h2>${table(d.calibration,[["model_id","模型"],["horizon","期限"],["prob_bucket","桶"],["n","樣本"],["mean_pred","預測均值"],["mean_actual","實際頻率"]])}
+  <h2>最近預測（append-only，不可修改）</h2>${table(d.recent,[["prediction_time","時間"],["symbol","標的"],["direction","方向"],["probability","機率"],["horizon","期限"],["model_id","模型"],["expires_at","到期"],["rationale","依據",v=>"<pre>"+esc(v)+"</pre>"]])}
+  <h2>評估結果</h2>${table(d.evaluations,[["evaluated_at","評估時間"],["symbol","標的"],["model_id","模型"],["brier","Brier"],["directional_hit","命中",v=>v==null?null:(v?'<span class="ok">✓</span>':'<span class="err">✗</span>')],["actual_outcome","實際結果"]])}`;
+},
+async trades(){
+  const d=await api("trades");
+  return `<h2>當前持倉（paper_main）</h2>${table(d.positions,[["symbol","標的"],["qty","數量",num],["avg_cost","均價",num],["updated_at","更新"]])}
+  <h2>交易記錄（append-only）</h2>${table(d.recent,[["executed_at","時間"],["symbol","標的"],["side","方向"],["qty","數量",num],["price","價格",num],["fee","費用",num],["realized_pnl","已實現盈虧",num],["rationale","依據",v=>"<pre>"+esc(v)+"</pre>"]])}`;
+},
+async portfolio(){
+  const d=await api("portfolio");
+  const rows=[...d.snapshots].reverse();
+  return `<h2>NAV 快照（paper_main）</h2>${table(rows,[["ts","時間"],["nav","NAV",num],["cash","現金",num],["exposure","曝險",num],["drawdown","回撤",num],["volatility","波動",num],["sharpe","Sharpe",num],["weights","權重",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}`;
+},
+async risk(){
+  const d=await api("risk");
+  const ks=d.kill_switch||{};
+  return `<div class="grid">
+    <div class="card"><div class="k">Kill Switch</div><div class="v ${ks.armed?"err":"ok"}">${ks.armed?"已觸發":"正常"}</div></div>
+    <div class="card"><div class="k">觸發原因</div><div class="v" style="font-size:13px">${esc(ks.trigger_reason||"—")}</div></div>
+    <div class="card"><div class="k">實盤交易閘門</div><div class="v ${d.live_trading_gate&&d.live_trading_gate.enabled?"err":"ok"}">${d.live_trading_gate&&d.live_trading_gate.enabled?"開啟":"關閉（規格要求）"}</div></div>
+  </div>
+  <div class="actions">
+    <button class="danger" onclick="ksAction('engage')">觸發 Kill Switch</button>
+    <button onclick="ksAction('disengage')">解除 Kill Switch</button>
+  </div>
+  <h2>風控限額（獨立確定性模組，Agent 不可修改）</h2>${table(d.limits,[["limit_key","限額"],["value","值",num],["description","說明"]])}
+  <h2>風險事件</h2>${table(d.events,[["ts","時間"],["severity","等級",cls],["rule","規則"],["detail","詳情",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"],["action_taken","處置"]])}`;
+},
+async models(){
+  const d=await api("models");
+  return `<h2>模型註冊表</h2>${table(d.models,[["model_id","ID"],["name","名稱"],["family","族"],["task","任務"],["status","狀態",cls]])}
+  <h2>模型版本</h2>${table(d.versions,[["model_id","模型"],["version","版本"],["trained_at","訓練時間"],["train_window","訓練窗",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"],["oos_metrics","OOS 指標",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}
+  <h2>回測運行</h2>${table(d.backtests,[["ran_at","時間"],["strategy_id","策略"],["mode","模式"],["period","期間"],["metrics","指標",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}`;
+},
+async research(){
+  const d=await api("research");
+  return `<h2>研究假設</h2>${table(d.hypotheses,[["created_at","建立"],["research_id","ID"],["question","問題"],["status","狀態",cls],["created_by","來源"]])}
+  <h2>實驗</h2>${table(d.experiments,[["ran_at","執行"],["research_id","假設"],["status","狀態",cls],["conclusion","結論"],["limitations","限制"],["results","結果",v=>"<pre>"+esc(JSON.stringify(v))+"</pre>"]])}`;
+}};
+
+async function render(){
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active",b.dataset.t===tab));
+  $("main").innerHTML='<div class="empty">載入中…</div>';
+  try{$("main").innerHTML=await VIEWS[tab]()}catch(e){$("main").innerHTML=`<div class="empty err">載入失敗：${esc(e.message)}</div>`}
+}
+async function ksAction(a){
+  const reason=a==="engage"?prompt("觸發原因：","manual engage from admin"):null;
+  if(a==="engage"&&!reason)return;
+  try{await api("kill-switch",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:a,reason:reason||"",operator:"admin_ui"})});toast("Kill Switch "+(a==="engage"?"已觸發":"已解除"));render()}catch(e){toast("失敗："+e.message)}
+}
+async function runJob(job){
+  toast("正在執行 "+job+" …");
+  try{const r=await api("run-job",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({job})});toast(job+" → "+JSON.stringify(r.result))}catch(e){toast(job+" 失敗："+e.message)}
+}
+const JOBS=["fred","equity","crypto_klines","crypto_derivatives","coingecko","polymarket","news","metals","predictions","evaluate","paper","risk_check","agents","backtests","rd","quality","publish","backup"];
+$("nav").innerHTML=TABS.map(([t,n])=>`<button data-t="${t}" onclick="tab='${t}';render()">${n}</button>`).join("")+
+  `<span style="flex:1"></span><select onchange="if(this.value){runJob(this.value);this.value=''}"><option value="">手動執行任務…</option>${JOBS.map(j=>`<option value="${j}">${j}</option>`).join("")}</select>`;
+setInterval(()=>{$("clock").textContent=new Date().toISOString().slice(0,19).replace("T"," ")+" UTC"},1000);
+render();setInterval(render,60000);
+</script>
+</body>
+</html>

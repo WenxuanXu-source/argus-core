@@ -1,4 +1,7 @@
-"""定时作业注册：采集 + 质量检查 + 存储状态。全部经幂等执行器。"""
+"""定时作业注册：采集 + 质量检查 + 存储状态 + 智能管道（预测/评估/组合/风控/Agent/研发）。
+
+全部经幂等执行器；force=True（管理端手动触发）时 key 附加 manual 时间戳，视为新任务。
+"""
 
 import logging
 from datetime import datetime, timezone
@@ -16,70 +19,136 @@ from argus.scheduler.executor import run_idempotent
 log = logging.getLogger("argus.scheduler.jobs")
 
 
-def _key(prefix: str, ts: datetime, fmt: str) -> str:
-    return f"{prefix}_{ts.strftime(fmt)}"
+def _key(prefix: str, ts: datetime, fmt: str, force: bool = False) -> str:
+    base = f"{prefix}_{ts.strftime(fmt)}"
+    if force:
+        base += f"_manual_{ts.strftime('%H%M%S')}"
+    return base
 
 
-def run_fred() -> str:
+def run_fred(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.fred", _key("fred", now, "%Y-%m-%d"), lambda: fred.collect())
+    return run_idempotent("collect.fred", _key("fred", now, "%Y-%m-%d", force), lambda: fred.collect())
 
 
-def run_equity() -> str:
+def run_equity(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.equity", _key("equity", now, "%Y-%m-%d"), equity.collect)
+    return run_idempotent("collect.equity", _key("equity", now, "%Y-%m-%d", force), equity.collect)
 
 
-def run_crypto_klines() -> str:
+def run_crypto_klines(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.crypto_klines", _key("klines", now, "%Y-%m-%dT%H"), crypto.collect_klines)
+    return run_idempotent("collect.crypto_klines", _key("klines", now, "%Y-%m-%dT%H", force), crypto.collect_klines)
 
 
-def run_crypto_derivatives() -> str:
+def run_crypto_derivatives(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
     return run_idempotent(
-        "collect.crypto_derivatives", _key("deriv", now, "%Y-%m-%dT%H"), crypto.collect_derivatives
+        "collect.crypto_derivatives", _key("deriv", now, "%Y-%m-%dT%H", force), crypto.collect_derivatives
     )
 
 
-def run_coingecko() -> str:
+def run_coingecko(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.coingecko", _key("cgg", now, "%Y-%m-%dT%H"), crypto.collect_global)
+    return run_idempotent("collect.coingecko", _key("cgg", now, "%Y-%m-%dT%H", force), crypto.collect_global)
 
 
-def run_polymarket() -> str:
+def run_polymarket(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.polymarket", _key("poly", now, "%Y-%m-%dT%H:%M"), polymarket.collect)
+    return run_idempotent("collect.polymarket", _key("poly", now, "%Y-%m-%dT%H:%M", force), polymarket.collect)
 
 
-def run_news() -> str:
+def run_news(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.news", _key("news", now, "%Y-%m-%dT%H:%M"), news.collect)
+    return run_idempotent("collect.news", _key("news", now, "%Y-%m-%dT%H:%M", force), news.collect)
 
 
-def run_metals() -> str:
+def run_metals(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("collect.metals", _key("metals", now, "%Y-%m-%d"), metals.collect)
+    return run_idempotent("collect.metals", _key("metals", now, "%Y-%m-%d", force), metals.collect)
 
 
-def run_publish() -> str:
+def run_publish(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("system.publish", _key("publish", now, "%Y-%m-%dT%H:%M"), publish.publish)
+    return run_idempotent("system.publish", _key("publish", now, "%Y-%m-%dT%H:%M", force), publish.publish)
 
 
-def run_backup() -> str:
+def run_backup(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("system.backup", _key("backup", now, "%Y-%m-%d"), backup.backup)
+    return run_idempotent("system.backup", _key("backup", now, "%Y-%m-%d", force), backup.backup)
 
 
-def run_quality() -> str:
+def run_quality(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("system.quality", _key("quality", now, "%Y-%m-%dT%H"), quality.check_all)
+    return run_idempotent("system.quality", _key("quality", now, "%Y-%m-%dT%H", force), quality.check_all)
 
 
-def run_storage_status() -> str:
+def run_storage_status(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
-    return run_idempotent("system.storage", _key("storage", now, "%Y-%m-%dT%H"), quality.check_storage)
+    return run_idempotent("system.storage", _key("storage", now, "%Y-%m-%dT%H", force), quality.check_storage)
+
+
+def run_predictions(force: bool = False) -> str:
+    from argus.prediction import lab
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("intel.predictions", _key("pred", now, "%Y-%m-%d", force), lab.generate)
+
+
+def run_evaluate(force: bool = False) -> str:
+    from argus.prediction import evaluate
+
+    now = datetime.now(timezone.utc)
+
+    def fn():
+        evaluate.evaluate_expired()
+        evaluate.compute_calibration()
+
+    return run_idempotent("intel.evaluate", _key("eval", now, "%Y-%m-%d", force), fn)
+
+
+def run_paper(force: bool = False) -> str:
+    from argus.portfolio import paper
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("trade.paper_daily", _key("paper", now, "%Y-%m-%d", force), paper.daily_run)
+
+
+def run_risk_check(force: bool = False) -> str:
+    from argus.risk import engine as risk
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("risk.daily_check", _key("risk", now, "%Y-%m-%dT%H", force), risk.daily_portfolio_check)
+
+
+def run_agents(force: bool = False) -> str:
+    from argus.intelligence import agents
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("intel.agents", _key("agents", now, "%Y-%m-%d", force), agents.run_cycle)
+
+
+def run_backtests(force: bool = False) -> str:
+    from argus.quant import backtest
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("quant.backtests", _key("bt", now, "%Y-%W", force), backtest.run_backtests)
+
+
+def run_rd(force: bool = False) -> str:
+    from argus.rd import hypotheses as rd
+
+    now = datetime.now(timezone.utc)
+
+    def fn():
+        from argus.db.session import SessionLocal
+
+        with SessionLocal() as s:
+            rd.generate_hypotheses(s)
+            rd.run_experiments(s)
+            s.commit()
+
+    return run_idempotent("rd.cycle", _key("rd", now, "%Y-%W", force), fn)
 
 
 CATCHUP = [
@@ -91,10 +160,16 @@ CATCHUP = [
     run_polymarket,
     run_news,
     run_metals,
-    run_publish,
-    run_backup,
     run_quality,
     run_storage_status,
+    run_risk_check,
+    run_evaluate,
+    run_predictions,
+    run_paper,
+    run_agents,
+    run_rd,
+    run_publish,
+    run_backup,
 ]
 
 
@@ -127,3 +202,11 @@ def register(sched: BackgroundScheduler) -> None:
     )
     sched.add_job(run_quality, IntervalTrigger(hours=1), id="job.quality", replace_existing=True)
     sched.add_job(run_storage_status, IntervalTrigger(hours=1), id="job.storage", replace_existing=True)
+    # 智能管道：预测 → 评估 → 纸面交易 → 风控 → Agent 日报（UTC 顺序错峰）
+    sched.add_job(run_predictions, CronTrigger(hour=23, minute=0), id="job.predictions", replace_existing=True)
+    sched.add_job(run_evaluate, CronTrigger(hour=23, minute=30), id="job.evaluate", replace_existing=True)
+    sched.add_job(run_paper, CronTrigger(hour=23, minute=45), id="job.paper", replace_existing=True)
+    sched.add_job(run_risk_check, IntervalTrigger(hours=1), id="job.risk_check", replace_existing=True)
+    sched.add_job(run_backtests, CronTrigger(day_of_week="sun", hour=2, minute=0), id="job.backtests", replace_existing=True)
+    sched.add_job(run_agents, CronTrigger(hour=0, minute=30), id="job.agents", replace_existing=True)
+    sched.add_job(run_rd, CronTrigger(day_of_week="sat", hour=3, minute=0), id="job.rd", replace_existing=True)

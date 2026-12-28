@@ -46,12 +46,19 @@ def publish() -> dict:
             },
             "polymarket": _polymarket(s),
             "news": _news(s),
+            "agents": _agents(s),
+            "predictions": _predictions(s),
+            "portfolio": _portfolio(s),
+            "risk": _risk(s),
+            "research": _research(s),
+            "models": _models(s),
         }
 
     data_dir = REPO_DIR / "data"
     (data_dir / "markets").mkdir(parents=True, exist_ok=True)
     (data_dir / "polymarket").mkdir(parents=True, exist_ok=True)
     (data_dir / "news").mkdir(parents=True, exist_ok=True)
+    (data_dir / "intelligence").mkdir(parents=True, exist_ok=True)
 
     (data_dir / "status.json").write_text(json.dumps(snapshot["status"], ensure_ascii=False, indent=1), encoding="utf-8")
     for key in ("equity", "crypto"):
@@ -69,6 +76,10 @@ def publish() -> dict:
     (data_dir / "news" / "latest.json").write_text(
         json.dumps(snapshot["news"], ensure_ascii=False, indent=1, default=str), encoding="utf-8"
     )
+    for name in ("agents", "predictions", "portfolio", "risk", "research", "models"):
+        (data_dir / "intelligence" / f"{name}.json").write_text(
+            json.dumps(snapshot[name], ensure_ascii=False, indent=1, default=str), encoding="utf-8"
+        )
 
     if not (REPO_DIR / "README.md").exists():
         (REPO_DIR / "README.md").write_text(
@@ -81,11 +92,13 @@ def publish() -> dict:
 
     return {
         "published_at": generated_at,
-        "files": 7,
+        "files": 13,
         "equity_symbols": len(snapshot["markets"]["equity"]),
         "crypto_symbols": len(snapshot["markets"]["crypto"]),
         "polymarket_markets": len(snapshot["polymarket"]),
         "news_items": len(snapshot["news"]),
+        "agents": len(snapshot["agents"]["reports"]),
+        "predictions": len(snapshot["predictions"]["recent"]),
     }
 
 
@@ -306,6 +319,186 @@ def _news(s, limit: int = 50) -> list[dict]:
         }
         for title, url, source, pub, fs, category, sentiment in rows
     ]
+
+
+def _agents(s) -> dict:
+    rows = s.execute(
+        text(
+            """
+            select distinct on (agent_id) agent_id, task, status, started_at, finished_at, log
+            from agent_runs order by agent_id, started_at desc
+            """
+        )
+    ).all()
+    reports = []
+    for r in rows:
+        narrative = None
+        facts = {}
+        try:
+            parsed = json.loads(r.log) if r.log else {}
+            narrative = parsed.get("narrative")
+            facts = parsed.get("facts", {})
+        except Exception:
+            pass
+        reports.append(
+            {
+                "agent_id": r.agent_id, "task": r.task, "status": r.status,
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+                "narrative": narrative, "facts": facts,
+            }
+        )
+    return {"generated_at": datetime.now(timezone.utc).isoformat(), "reports": reports}
+
+
+def _predictions(s) -> dict:
+    recent = [
+        {
+            "prediction_id": r.prediction_id, "symbol": r.symbol, "asset_class": r.asset_class,
+            "prediction_time": r.prediction_time.isoformat(), "direction": r.direction,
+            "probability": r.probability, "reference_price": r.reference_price,
+            "target_price": r.target_price, "horizon": r.horizon, "model_id": r.model_id,
+            "model_version": r.model_version, "expires_at": r.expires_at.isoformat(),
+            "rationale": r.rationale,
+        }
+        for r in s.execute(
+            text(
+                """
+                select p.prediction_id, a.symbol, a.asset_class, p.prediction_time, p.direction,
+                       p.probability, p.reference_price, p.target_price, p.horizon, p.model_id,
+                       p.model_version, p.expires_at, p.rationale
+                from predictions p left join assets a on a.asset_id = p.asset_id
+                order by p.prediction_time desc limit 100
+                """
+            )
+        )
+    ]
+    evals = [
+        {
+            "prediction_id": r.prediction_id, "symbol": r.symbol, "model_id": r.model_id,
+            "evaluated_at": r.evaluated_at.isoformat(), "brier": r.brier, "log_loss": r.log_loss,
+            "directional_hit": r.directional_hit, "actual_outcome": r.actual_outcome,
+        }
+        for r in s.execute(
+            text(
+                """
+                select e.prediction_id, a.symbol, p.model_id, e.evaluated_at, e.brier, e.log_loss,
+                       e.directional_hit, e.actual_outcome
+                from prediction_evaluations e
+                join predictions p on p.prediction_id = e.prediction_id
+                left join assets a on a.asset_id = p.asset_id
+                order by e.evaluated_at desc limit 100
+                """
+            )
+        )
+    ]
+    by_model = [
+        {"model_id": r.model_id, "n": r.n, "mean_brier": r.mean_brier, "hits": r.hits}
+        for r in s.execute(
+            text(
+                """
+                select p.model_id, count(*) n, round(avg(e.brier)::numeric, 4) mean_brier,
+                       sum(case when e.directional_hit then 1 else 0 end) hits
+                from predictions p join prediction_evaluations e on e.prediction_id = p.prediction_id
+                where e.brier is not null group by p.model_id
+                """
+            )
+        )
+    ]
+    return {"recent": recent, "evaluations": evals, "by_model": by_model}
+
+
+def _portfolio(s) -> dict:
+    snaps = [
+        {
+            "ts": r.ts.isoformat(), "nav": r.nav, "cash": r.cash, "exposure": r.exposure,
+            "drawdown": r.drawdown, "volatility": r.volatility, "sharpe": r.sharpe, "weights": r.weights,
+        }
+        for r in s.execute(
+            text(
+                "select ts, nav, cash, exposure, drawdown, volatility, sharpe, weights "
+                "from portfolio_snapshots where portfolio_id='paper_main' order by ts desc limit 180"
+            )
+        )
+    ]
+    positions = [
+        {"symbol": r.symbol, "qty": r.qty, "avg_cost": r.avg_cost}
+        for r in s.execute(
+            text(
+                "select a.symbol, p.qty, p.avg_cost from positions p "
+                "join assets a on a.asset_id=p.asset_id where p.portfolio_id='paper_main' and p.qty > 0"
+            )
+        )
+    ]
+    trades = [
+        {
+            "ts": r.ts.isoformat(), "symbol": r.symbol, "side": r.side, "qty": r.qty,
+            "price": r.price, "fee": r.fee, "realized_pnl": r.realized_pnl, "rationale": r.rationale,
+        }
+        for r in s.execute(
+            text(
+                "select t.ts, a.symbol, t.side, t.qty, t.price, t.fee, t.realized_pnl, t.rationale "
+                "from trades t left join assets a on a.asset_id=t.asset_id "
+                "where t.portfolio_id='paper_main' order by t.ts desc limit 100"
+            )
+        )
+    ]
+    return {"portfolio_id": "paper_main", "snapshots": list(reversed(snaps)), "positions": positions, "trades": trades}
+
+
+def _risk(s) -> dict:
+    limits = {r.limit_key: r.value for r in s.execute(text("select limit_key, value from risk_limits"))}
+    ks = s.execute(
+        text("select armed, triggered_at, trigger_reason from kill_switch_state where id=1")
+    ).one_or_none()
+    gate = s.execute(text("select enabled from live_trading_gate where id=1")).one_or_none()
+    events = [
+        {"ts": r.ts.isoformat(), "severity": r.severity, "rule": r.rule, "detail": r.detail, "action_taken": r.action_taken}
+        for r in s.execute(text("select ts, severity, rule, detail, action_taken from risk_events order by ts desc limit 30"))
+    ]
+    return {
+        "limits": limits,
+        "kill_switch": {"armed": ks.armed, "triggered_at": ks.triggered_at.isoformat() if ks and ks.triggered_at else None,
+                        "reason": ks.trigger_reason if ks else None},
+        "live_trading_enabled": bool(gate.enabled) if gate else False,
+        "events": events,
+    }
+
+
+def _research(s) -> dict:
+    hyps = [
+        {"research_id": r.research_id, "question": r.question, "hypothesis": r.hypothesis,
+         "status": r.status, "created_at": r.created_at.isoformat()}
+        for r in s.execute(
+            text("select research_id, question, hypothesis, status, created_at from research_hypotheses order by created_at desc limit 30")
+        )
+    ]
+    exps = [
+        {"experiment_id": r.experiment_id, "research_id": r.research_id, "status": r.status,
+         "conclusion": r.conclusion, "limitations": r.limitations, "results": r.results,
+         "ran_at": r.ran_at.isoformat()}
+        for r in s.execute(
+            text("select experiment_id, research_id, status, conclusion, limitations, results, ran_at from experiments order by ran_at desc limit 30")
+        )
+    ]
+    return {"hypotheses": hyps, "experiments": exps}
+
+
+def _models(s) -> dict:
+    models = [
+        {"model_id": r.model_id, "name": r.name, "family": r.family, "task": r.task, "status": r.status}
+        for r in s.execute(text("select model_id, name, family, task, status from models order by model_id"))
+    ]
+    versions = [
+        {"model_id": r.model_id, "version": r.version, "trained_at": r.trained_at.isoformat() if r.trained_at else None,
+         "train_window": r.train_window, "oos_metrics": r.oos_metrics}
+        for r in s.execute(text("select model_id, version, trained_at, train_window, oos_metrics from model_versions order by trained_at desc limit 30"))
+    ]
+    backtests = [
+        {"ran_at": r.ran_at.isoformat(), "strategy_id": r.strategy_id, "mode": r.mode, "period": r.period, "metrics": r.metrics}
+        for r in s.execute(text("select ran_at, strategy_id, mode, period, metrics from backtest_runs order by ran_at desc limit 40"))
+    ]
+    return {"models": models, "versions": versions, "backtests": backtests}
 
 
 def _git_push(generated_at: str) -> None:
