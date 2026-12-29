@@ -159,6 +159,14 @@ def run_aie(force: bool = False) -> str:
     return run_idempotent("aie.cycle", _key("aie", now, "%Y-%m-%d", force), lambda: orchestrator.run_cycle(force=force))
 
 
+def run_heartbeat(force: bool = False) -> str:
+    """运维心跳：巡检数据源/任务失败，落库告警，可选 Telegram 推送。"""
+    from argus.ops import heartbeat
+
+    now = datetime.now(timezone.utc)
+    return run_idempotent("ops.heartbeat", _key("hb", now, "%Y-%m-%dT%H:%M", force), heartbeat.check)
+
+
 CATCHUP = [
     run_fred,
     run_equity,
@@ -179,6 +187,7 @@ CATCHUP = [
     run_aie,
     run_publish,
     run_backup,
+    run_heartbeat,
 ]
 
 
@@ -220,3 +229,4 @@ def register(sched: BackgroundScheduler) -> None:
     sched.add_job(run_agents, CronTrigger(hour=0, minute=30), id="job.agents", replace_existing=True)
     sched.add_job(run_aie, CronTrigger(hour=1, minute=15), id="job.aie", replace_existing=True)
     sched.add_job(run_rd, CronTrigger(day_of_week="sat", hour=3, minute=0), id="job.rd", replace_existing=True)
+    sched.add_job(run_heartbeat, IntervalTrigger(minutes=15), id="job.heartbeat", replace_existing=True)

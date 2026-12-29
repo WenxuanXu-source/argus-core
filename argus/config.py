@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     github_pat: str = ""
     fred_api_key: str = ""
     live_trading_enabled: bool = False
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
 
     @property
     def workspace_dir(self) -> Path:

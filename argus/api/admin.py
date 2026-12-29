@@ -241,7 +241,21 @@ ALLOWED_JOBS = {
     "fred", "equity", "crypto_klines", "crypto_derivatives", "coingecko", "polymarket",
     "news", "metals", "publish", "backup", "quality", "storage",
     "agents", "predictions", "evaluate", "paper", "risk_check", "backtests", "rd", "aie",
+    "heartbeat",
 }
+
+
+@router.get("/api/notifications")
+def notifications() -> dict:
+    with SessionLocal() as s:
+        rows = _rows(s, """
+            select notification_id, ts, severity, channel, payload, delivered_at
+            from notifications order by ts desc limit 50
+        """)
+        unresolved = s.execute(text(
+            "select count(*) from notifications where delivered_at is null"
+        )).scalar_one()
+    return {"notifications": rows, "undelivered": unresolved}
 
 
 @router.post("/api/run-job")
