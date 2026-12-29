@@ -51,21 +51,9 @@ SITE_CONFIG = {
              "cols": [["kind", "任務", "Task"], ["status", "狀態", "Status", "badge"], ["finished_at", "完成", "Finished", "date"]]},
             {"file": "intelligence/agents.json", "path": "reports", "kind": "narratives", "title_zh": "分析師團隊最新報告", "title_en": "Latest Agent Reports",
              "only": "chief_analyst"},
-            {"file": "intelligence/aie.json", "path": "events", "kind": "table", "title_zh": "自主檢測事件（統一事件庫）", "title_en": "Autonomously Detected Events",
-             "cols": [["detected_at", "檢測", "Detected", "date"], ["kind", "類型", "Kind", "badge"], ["category", "類別", "Category"], ["title", "事件", "Event"], ["importance", "重要性", "Importance", "num"], ["confidence", "信心", "Confidence", "num"], ["status", "狀態", "Status", "badge"]]},
-            {"file": "intelligence/aie.json", "path": "research_plans", "kind": "table", "title_zh": "自主研究計劃", "title_en": "Autonomous Research Plans",
-             "cols": [["created_at", "建立", "Created", "date"], ["origin", "來源", "Origin", "badge"], ["priority", "優先級", "Priority", "num"], ["question", "研究問題", "Question"], ["status", "狀態", "Status", "badge"]]},
-            {"file": "intelligence/aie.json", "path": "knowledge_edges", "kind": "table", "title_zh": "知識圖譜關係（未驗證＝hypothesis）", "title_en": "Knowledge Graph Edges (unverified = hypothesis)",
-             "cols": [["src", "源節點", "Source"], ["relation", "關係", "Relation", "badge"], ["dst", "目標節點", "Target"], ["confidence", "信心", "Confidence", "num"], ["status", "狀態", "Status", "badge"], ["evidence", "證據", "Evidence", "json"]]},
-            {"file": "intelligence/aie.json", "path": "reflections", "kind": "table", "title_zh": "自我反思", "title_en": "Self-Reflection",
-             "cols": [["created_at", "時間", "Time", "date"], ["kind", "類型", "Kind", "badge"], ["period", "週期", "Period"], ["summary", "反思摘要", "Summary"]]},
-            {"file": "intelligence/aie.json", "path": "scorecards", "kind": "table", "title_zh": "Agent 績效評分卡", "title_en": "Agent Performance Scorecards",
-             "cols": [["agent_id", "Agent", "Agent"], ["period", "週期", "Period", "date"], ["score", "分數", "Score", "num"], ["metrics", "指標", "Metrics", "json"]]},
-            {"file": "intelligence/aie.json", "path": "improvements", "kind": "table", "title_zh": "改進提案（僅建議，不自動改動生產模型/風控）", "title_en": "Improvement Proposals (advisory only)",
-             "cols": [["created_at", "建立", "Created", "date"], ["kind", "類型", "Kind", "badge"], ["priority", "優先級", "Priority", "num"], ["proposal", "提案", "Proposal"], ["status", "狀態", "Status", "badge"]]},
         ],
-        "intro_zh": "ARGUS 是長期自主運行的金融研究與決策支援系統：自動採集市場與宏观資料、生成可檢驗預測、執行紙面交易、獨立風控監督。ARGUS 2.0 自主智能引擎（AIE）持續運行 OBSERVE→DETECT→DISCOVER→EVALUATE→PLAN→REFLECT→SCORE→IMPROVE→BRIEF 循環：從真實資料檢測事件、自主立項研究、評價預測、反思偏差並提出改進建議。所有記錄 append-only，不可篡改；改進提案僅為建議，不自動改動生產模型或風控限額。本系統不提供投資建議，實盤交易閘門永久關閉直至明確授權。",
-        "intro_en": "ARGUS is a long-running autonomous financial research system: it collects market and macro data, generates verifiable predictions, runs a paper portfolio under independent deterministic risk control. The ARGUS 2.0 Autonomous Intelligence Engine (AIE) continuously runs an OBSERVE→DETECT→DISCOVER→EVALUATE→PLAN→REFLECT→SCORE→IMPROVE→BRIEF loop: detecting events from real data, autonomously opening research plans, scoring predictions, reflecting on biases and proposing improvements. All records are append-only; improvement proposals are advisory and never auto-modify production models or risk limits. Not investment advice; the live-trading gate stays closed until explicitly authorized.",
+        "intro_zh": "ARGUS 是長期自主運行的金融研究與決策支援系統：自動採集市場與宏觀資料、生成可檢驗預測、執行紙面交易、獨立風控監督。所有記錄 append-only，不可篡改。本系統不提供投資建議，實盤交易閘門永久關閉直至明確授權。",
+        "intro_en": "ARGUS is a long-running autonomous financial research system: it collects market and macro data, generates verifiable predictions, runs a paper portfolio under independent deterministic risk control. All records are append-only. Not investment advice; the live-trading gate stays closed until explicitly authorized.",
     },
     "BnKnMarkets": {
         "panels": [
@@ -211,7 +199,11 @@ function num(v,d){return v==null?"—":Number(v).toLocaleString("en-US",{maximum
 function pct(v){if(v==null)return"—";const c=v>=0?"pos":"neg";return `<span class="${c}">${v>=0?"+":""}${Number(v).toFixed(2)}%</span>`}
 function dt(v){return v?String(v).replace("T"," ").slice(0,16):"—"}
 async function fetchData(file){
-  const urls=[`https://raw.githubusercontent.com/${REPO}/main/data/${file}`,
+  // Same-origin GitHub Pages (argus-data repo) is the primary source: reachable
+  // without a proxy and no CORS. raw/jsDelivr are fallbacks for other networks.
+  const urls=[`https://${location.host}/argus-data/data/${file}`,
+              `https://wenxuanxu-source.github.io/argus-data/data/${file}`,
+              `https://raw.githubusercontent.com/${REPO}/main/data/${file}`,
               `https://cdn.jsdelivr.net/gh/${REPO}@main/data/${file}`];
   for(const u of urls){try{const r=await fetch(u,{cache:"no-store"});if(r.ok)return await r.json()}catch(e){}}
   return null;
