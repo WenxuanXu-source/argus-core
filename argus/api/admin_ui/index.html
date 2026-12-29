@@ -62,9 +62,12 @@ const cls=v=>`<span class="${esc(v)}">${esc(v)}</span>`;
 const VIEWS={
 async overview(){
   const d=await api("overview");
+  const n=await api("notifications");
   const cards=Object.entries(d.counts).filter(([,v])=>v!=null).map(([k,v])=>`<div class="card"><div class="k">${esc(k)}</div><div class="v">${num(v)}</div></div>`).join("");
   $("ksbadge").innerHTML=d.kill_switch?`<span class="badge ${d.kill_switch.armed?"armed":"safe"}">Kill Switch: ${d.kill_switch.armed?"已觸發":"正常"}</span>`:"";
+  const alerts=(n.notifications||[]).map(r=>({ts:r.ts,severity:r.severity,message:(r.payload&&r.payload.message)||"",channel:r.channel,delivered:r.delivered_at}));
   return `<div class="grid">${cards}</div>
+  <h2>告警（心跳 / 看門狗）${n.undelivered?` <span class="badge armed">${n.undelivered} 未推送</span>`:""}</h2>${table(alerts,[["ts","時間"],["severity","等級"],["message","內容"],["channel","通道"],["delivered","已推送",v=>v?'<span class="ok">✓</span>':'<span class="empty">—</span>']])}
   <h2>資料源健康</h2>${table(d.source_health,[["source_id","來源"],["status","狀態",cls],["last_update","最後更新"],["missing","缺失"]])}
   <h2>最近任務</h2>${table(d.recent_tasks,[["kind","任務"],["status","狀態",cls],["started_at","開始"],["finished_at","結束"]])}`;
 },
