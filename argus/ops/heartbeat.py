@@ -59,6 +59,9 @@ def _push_telegram(message: str) -> bool | None:
 
 
 def check() -> dict:
+    from argus.net import refresh_proxy
+
+    refresh_proxy()  # 适应本机代理端口漂移，无需重启 Core
     created: list[tuple[str, str, str]] = []
     with SessionLocal() as s:
         sources = s.execute(

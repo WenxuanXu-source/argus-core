@@ -62,3 +62,21 @@ def configure_network() -> None:
         log.info("using proxy %s", url)
     # 清洗：移除裸 IPv6 与方括号形式，httpx 只支持域名/IPv4/带括号 IPv6（其解析仍有 bug，直接排除）
     os.environ["NO_PROXY"] = "localhost,127.0.0.1,127.0.0.0/8"
+
+
+def refresh_proxy() -> str | None:
+    """重新探测本机代理，若与当前生效代理不同则更新 env（应对 Clash 端口漂移）。
+
+    由心跳任务周期性调用：httpx 临时客户端与 git 子进程在每次请求/启动时读取 env，
+    因此更新 env 后无需重启 Core 即可恢复采集/发布。无任何代理在监听时保持原值。
+    """
+    current = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY")
+    live = os.environ.get("ARGUS_PROXY") or _read_windows_proxy() or _probe_local_proxy()
+    if not live:
+        return current
+    url = live if "://" in live else f"http://{live}"
+    if url != current:
+        os.environ["HTTP_PROXY"] = url
+        os.environ["HTTPS_PROXY"] = url
+        log.info("proxy refreshed %s -> %s", current, url)
+    return url
