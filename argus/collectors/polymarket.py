@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -22,12 +23,17 @@ PRICE_TRACK_N = 20
 
 
 def _get_json(url: str, params: dict | None = None, timeout: int = 15) -> dict | list:
-    try:
-        r = httpx.get(url, params=params, timeout=timeout)
-        r.raise_for_status()
-        return r.json()
-    except httpx.HTTPError as exc:
-        raise CollectError(f"request failed {url}: {exc}") from exc
+    last: Exception | None = None
+    for attempt in range(3):
+        try:
+            r = httpx.get(url, params=params, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except (httpx.HTTPError, json.JSONDecodeError) as exc:
+            last = exc
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    raise CollectError(f"request failed {url}: {last}") from last
 
 
 def _token_ids(m: dict) -> list[str]:

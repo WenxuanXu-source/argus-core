@@ -36,16 +36,29 @@ def _read_windows_proxy() -> str | None:
         return None
 
 
+def _probe_local_proxy() -> str | None:
+    """系统代理未启用时，探测本机常见代理端口（Clash 等），取第一个在监听的。"""
+    import socket
+
+    for port in (7897, 7890, 6789, 10809, 10808, 1080, 8888):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                return f"http://127.0.0.1:{port}"
+        except OSError:
+            continue
+    return None
+
+
 def configure_network() -> None:
     global _configured
     if _configured:
         return
     _configured = True
-    proxy = _read_windows_proxy()
+    proxy = os.environ.get("ARGUS_PROXY") or _read_windows_proxy() or _probe_local_proxy()
     if proxy:
         url = proxy if "://" in proxy else f"http://{proxy}"
         os.environ.setdefault("HTTP_PROXY", url)
         os.environ.setdefault("HTTPS_PROXY", url)
-        log.info("using system proxy %s", url)
+        log.info("using proxy %s", url)
     # 清洗：移除裸 IPv6 与方括号形式，httpx 只支持域名/IPv4/带括号 IPv6（其解析仍有 bug，直接排除）
     os.environ["NO_PROXY"] = "localhost,127.0.0.1,127.0.0.0/8"
