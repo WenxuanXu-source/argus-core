@@ -377,7 +377,12 @@ def build_snapshot(session, generated_at: str) -> dict:
         "coverage": {
             "total": directory.get("listed_symbols") or collection.get("archive_symbols"),
             "label": f"ARGUS 已發布 {len(broad_rows):,} 檔美股／ETF；上市名錄分母 {directory.get('listed_symbols') or '待取得'}",
-            "note": "資料覆蓋 Stooq 美國批次檔與 ARGUS 既有標的；下市、缺漏與完整市場分母未知，不宣稱涵蓋所有美股。",
+            "note": (
+                f"NASDAQ Trader 上市名錄共 {directory.get('listed_symbols')} 檔；目前 {len(broad_rows)} 檔有行情。"
+                "其餘因供應端限制尚缺走勢，未以假資料補齊。"
+                if directory.get("listed_symbols") is not None else
+                "資料覆蓋 Stooq 與 ARGUS 既有標的；上市名錄分母尚未取得，不宣稱涵蓋所有美股。"
+            ),
             "is_complete_us_market": False,
             "collection": collection,
         },
