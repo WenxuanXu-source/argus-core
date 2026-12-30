@@ -16,6 +16,7 @@ from sqlalchemy import text
 from argus.collectors.base import CollectError
 from argus.config import settings
 from argus.db.session import SessionLocal
+from argus.publish import stock as stock_publish
 
 log = logging.getLogger("argus.publish")
 
@@ -55,6 +56,9 @@ def publish() -> dict:
             "aie": _aie(s),
             "daily_brief": _daily_brief(s),
         }
+        stock_snapshot = stock_publish.build_snapshot(s, generated_at)
+    from argus.stock.outlook import export_payload as export_stock_outlook
+    stock_snapshot["outlook"] = export_stock_outlook()
 
     data_dir = REPO_DIR / "data"
     (data_dir / "markets").mkdir(parents=True, exist_ok=True)
@@ -82,6 +86,7 @@ def publish() -> dict:
         (data_dir / "intelligence" / f"{name}.json").write_text(
             json.dumps(snapshot[name], ensure_ascii=False, indent=1, default=str), encoding="utf-8"
         )
+    stock_files = stock_publish.write_snapshot(data_dir / "stock", stock_snapshot)
 
     if not (REPO_DIR / "README.md").exists():
         (REPO_DIR / "README.md").write_text(
@@ -94,8 +99,10 @@ def publish() -> dict:
 
     return {
         "published_at": generated_at,
-        "files": 15,
+        "files": 15 + stock_files,
         "equity_symbols": len(snapshot["markets"]["equity"]),
+        "stock_focus_symbols": stock_snapshot["manifest"]["focus"]["available"],
+        "stock_broad_rows": len(stock_snapshot["broad_us"]["rows"]),
         "crypto_symbols": len(snapshot["markets"]["crypto"]),
         "polymarket_markets": len(snapshot["polymarket"]),
         "news_items": len(snapshot["news"]),
@@ -158,7 +165,9 @@ def _latest_bars(s, asset_classes: tuple[str, ...]) -> list[dict]:
     ).all()
 
     by_symbol: dict[str, list] = {}
+    asset_classes: dict[str, str] = {}
     for symbol, cls, ts, close, volume, source in rows:
+        asset_classes[symbol] = cls
         by_symbol.setdefault(symbol, []).append(
             {"ts": ts.isoformat(), "close": close, "volume": volume, "source": source}
         )
@@ -168,7 +177,7 @@ def _latest_bars(s, asset_classes: tuple[str, ...]) -> list[dict]:
         latest = bars[-1]
         entry = {
             "symbol": symbol,
-            "asset_class": next((r["asset_class"] for r in rows if False), None),
+            "asset_class": asset_classes[symbol],
             "last_ts": latest["ts"],
             "last_close": latest["close"],
             "last_volume": latest["volume"],

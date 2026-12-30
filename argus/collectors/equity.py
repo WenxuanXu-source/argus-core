@@ -1,13 +1,13 @@
 """美股采集：指数 + 主要 ETF，yfinance 为主，Stooq 为兜底。"""
 
 import logging
-from datetime import datetime, timezone
+from datetime import timezone
 
 import pandas as pd
 import yfinance as yf
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from argus.collectors.base import CollectError, record_source_health, upsert_asset, utcnow
+from argus.collectors.base import record_source_health, upsert_asset, utcnow
 from argus.db.models import MarketBar
 from argus.db.session import SessionLocal
 
@@ -25,7 +25,17 @@ SYMBOLS = {
     "SPY": ("SPDR S&P 500 ETF", "equity"),
     "QQQ": ("Invesco QQQ Trust", "equity"),
     "IWM": ("iShares Russell 2000 ETF", "equity"),
+    "SOXL": ("Direxion Daily Semiconductor Bull 3X Shares", "equity"),
+    "INTC": ("Intel Corporation", "equity"),
+    "ASML": ("ASML Holding NV", "equity"),
+    "TSLA": ("Tesla, Inc.", "equity"),
+    "AAPL": ("Apple Inc.", "equity"),
+    "SNDK": ("Sandisk Corporation", "equity"),
+    "SPCX": ("SPAC and New Issue ETF", "equity"),
+    "NVDA": ("NVIDIA Corporation", "equity"),
 }
+
+FOCUS_SYMBOLS = ("SOXL", "INTC", "ASML", "TSLA", "AAPL", "SNDK", "SPCX", "NVDA")
 
 
 def collect() -> dict:
@@ -66,9 +76,9 @@ def _download_yfinance(symbol: str) -> pd.DataFrame:
 
 
 def _download_stooq(symbol: str) -> pd.DataFrame:
-    import httpx
-
     import io
+
+    import httpx
 
     stooq_sym = symbol.lower()
     index_map = {"^gspc": "^spx", "^ixic": "^ndq", "^dji": "^dji", "^rut": "^rut", "^vix": "^vix"}
