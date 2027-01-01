@@ -9,7 +9,6 @@ import logging
 import subprocess
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 from sqlalchemy import text
 
@@ -20,7 +19,7 @@ from argus.publish import stock as stock_publish
 
 log = logging.getLogger("argus.publish")
 
-REPO_DIR = Path(r"F:\Xu Wenxuan\ARGUS\repos\argus-data")
+REPO_DIR = settings.argus_data_repo
 MACRO_KEYS = [
     "DFEDTARU", "DGS1MO", "DGS3MO", "DGS2", "DGS5", "DGS10", "DGS30", "T10YIE",
     "CPIAUCSL", "CPILFESL", "PCEPI", "PCEPILFE", "PPIACO",

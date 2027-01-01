@@ -14,6 +14,7 @@ from argus.db.session import SessionLocal
 log = logging.getLogger("argus.collectors.equity")
 
 SOURCE_ID = "yfinance"
+INTRADAY_HEALTH_SOURCE = "yfinance_intraday"
 FALLBACK_SOURCE = "stooq"
 
 SYMBOLS = {
@@ -31,7 +32,7 @@ SYMBOLS = {
     "TSLA": ("Tesla, Inc.", "equity"),
     "AAPL": ("Apple Inc.", "equity"),
     "SNDK": ("Sandisk Corporation", "equity"),
-    "SPCX": ("SPAC and New Issue ETF", "equity"),
+    "SPCX": ("Space Exploration Technologies Corp.", "equity"),
     "NVDA": ("NVIDIA Corporation", "equity"),
 }
 
@@ -60,6 +61,60 @@ def collect() -> dict:
         coverage={"symbols": sorted(SYMBOLS)},
     )
     return stats
+
+
+def collect_intraday() -> dict:
+    symbols = FOCUS_SYMBOLS + ("SPY",)
+    frames = _download_yfinance_batch(symbols)
+    stats = {"symbols": len(symbols), "succeeded": 0, "failed": 0, "bars": 0}
+    for symbol in symbols:
+        name, cls = SYMBOLS[symbol]
+        frame = frames.get(symbol)
+        if frame is None or frame.empty:
+            stats["failed"] += 1
+            continue
+        asset_id = upsert_asset(symbol, cls, name, exchange="US")
+        stats["bars"] += _store_bars(asset_id, frame, SOURCE_ID)
+        stats["succeeded"] += 1
+    status = (
+        "ok"
+        if stats["succeeded"] == len(symbols)
+        else "degraded"
+        if stats["succeeded"]
+        else "down"
+    )
+    record_source_health(
+        INTRADAY_HEALTH_SOURCE,
+        status,
+        last_update=utcnow() if stats["succeeded"] else None,
+        api_usage={"symbols": len(symbols), "batch_requests": 1},
+        coverage={"succeeded": stats["succeeded"], "failed": stats["failed"]},
+    )
+    return stats
+
+
+def _download_yfinance_batch(symbols: tuple[str, ...]) -> dict[str, pd.DataFrame]:
+    try:
+        downloaded = yf.download(
+            list(symbols),
+            period="5d",
+            interval="1d",
+            auto_adjust=True,
+            group_by="ticker",
+            progress=False,
+            threads=True,
+            timeout=20,
+        )
+    except Exception as exc:
+        log.warning("intraday batch failed: %s", exc)
+        return {}
+    if downloaded.empty or not isinstance(downloaded.columns, pd.MultiIndex):
+        return {}
+    return {
+        symbol: downloaded[symbol].dropna(how="all")
+        for symbol in symbols
+        if symbol in downloaded.columns.get_level_values(0)
+    }
 
 
 def _download_yfinance(symbol: str) -> pd.DataFrame:
@@ -121,8 +176,20 @@ def _store_bars(asset_id: int, df: pd.DataFrame, source: str) -> int:
         )
     if not rows:
         return 0
+    statement = pg_insert(MarketBar).values(rows)
+    statement = statement.on_conflict_do_update(
+        index_elements=["asset_id", "ts", "source"],
+        set_={
+            "open": statement.excluded.open,
+            "high": statement.excluded.high,
+            "low": statement.excluded.low,
+            "close": statement.excluded.close,
+            "volume": statement.excluded.volume,
+            "collected_at": utcnow(),
+        },
+    )
     with SessionLocal() as s:
-        s.execute(pg_insert(MarketBar).values(rows).on_conflict_do_nothing())
+        s.execute(statement)
         s.commit()
     return len(rows)
 

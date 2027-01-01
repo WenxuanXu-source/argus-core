@@ -5,6 +5,7 @@
 归档任务入队等待，Core 不崩溃。
 """
 
+import os
 import string
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,10 +26,11 @@ def find_data_volume(preferred: Path | None = None) -> StorageStatus:
     preferred = preferred or Path(settings.argus_data_volume + "/ARGUS")
     if (preferred / MARKER).exists():
         return StorageStatus(True, preferred)
-    for letter in string.ascii_uppercase:
-        candidate = Path(f"{letter}:/ARGUS")
-        if candidate != preferred and (candidate / MARKER).exists():
-            return StorageStatus(True, candidate)
+    if os.name == "nt":
+        for letter in string.ascii_uppercase:
+            candidate = Path(f"{letter}:/ARGUS")
+            if candidate != preferred and (candidate / MARKER).exists():
+                return StorageStatus(True, candidate)
     return StorageStatus(False, None, "data volume not found; archive tasks queued")
 
 

@@ -2,18 +2,17 @@ import json
 import zipfile
 from datetime import datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
-
 from sqlalchemy.dialects import postgresql
 
 from argus.api.admin import ALLOWED_JOBS
-from argus.collectors import us_equity
+from argus.collectors import equity, us_equity
 from argus.collectors.base import CollectError
 from argus.collectors.equity import FOCUS_SYMBOLS, SYMBOLS
 from argus.collectors.us_equity import ParseStats, iter_stooq_bars
 from argus.publish import engine, stock
 from argus.scheduler import jobs
-
 
 GENERATED_AT = "2026-12-30T12:00:00+00:00"
 
@@ -218,3 +217,66 @@ def test_broad_collector_is_scheduled_and_admin_allowed():
     assert jobs.run_us_equity in jobs.CATCHUP
     assert "stock_outlook" in ALLOWED_JOBS
     assert jobs.run_stock_outlook in jobs.CATCHUP
+
+
+def test_intraday_collection_uses_one_batch_and_updates_current_bars(monkeypatch):
+    frame = pd.DataFrame(
+        {"Open": [100.0], "High": [103.0], "Low": [99.0], "Close": [102.0], "Volume": [1000.0]},
+        index=[pd.Timestamp("2027-01-04", tz="UTC")],
+    )
+    calls = []
+    monkeypatch.setattr(equity, "_download_yfinance_batch", lambda symbols: {s: frame for s in symbols})
+    monkeypatch.setattr(equity, "upsert_asset", lambda *_args, **_kwargs: 7)
+    monkeypatch.setattr(equity, "_store_bars", lambda *_args: 1)
+    monkeypatch.setattr(equity, "record_source_health", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    stats = equity.collect_intraday()
+
+    assert stats == {"symbols": 9, "succeeded": 9, "failed": 0, "bars": 9}
+    assert calls[0][0][:2] == ("yfinance_intraday", "ok")
+
+
+def test_store_bars_upserts_ohlcv_for_intraday_refresh(monkeypatch):
+    class Session:
+        def __init__(self):
+            self.statements = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def execute(self, statement):
+            self.statements.append(statement)
+
+        def commit(self):
+            return None
+
+    session = Session()
+    monkeypatch.setattr(equity, "SessionLocal", lambda: session)
+    frame = pd.DataFrame(
+        {"Open": [100.0], "High": [103.0], "Low": [99.0], "Close": [102.0], "Volume": [1000.0]},
+        index=[pd.Timestamp("2027-01-04", tz="UTC")],
+    )
+
+    assert equity._store_bars(7, frame, "yfinance") == 1
+    compiled = str(session.statements[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT" in compiled
+    assert "DO UPDATE" in compiled
+
+
+def test_intraday_and_frequent_publish_are_registered():
+    class Scheduler:
+        def __init__(self):
+            self.registered = {}
+
+        def add_job(self, fn, trigger, id, replace_existing):
+            self.registered[id] = (fn, str(trigger), replace_existing)
+
+    scheduler = Scheduler()
+    jobs.register(scheduler)
+
+    assert scheduler.registered["job.equity_intraday"][0] is jobs.run_equity_intraday
+    assert "equity_intraday" in ALLOWED_JOBS
+    assert "0:15:00" in scheduler.registered["job.publish"][1]

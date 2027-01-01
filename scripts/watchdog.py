@@ -43,7 +43,13 @@ def healthy() -> bool:
     try:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(HEALTH, timeout=6) as r:
-            return r.status == 200
+            if r.status != 200:
+                return False
+            payload = json.load(r)
+            return bool(
+                payload.get("database", {}).get("connected")
+                and payload.get("scheduler", {}).get("running")
+            )
     except Exception:
         return False
 
@@ -92,9 +98,10 @@ def start_core() -> None:
 def notify(severity: str, message: str) -> None:
     try:
         sys.path.insert(0, str(CORE))
+        from sqlalchemy import text
+
         from argus.config import settings  # noqa: F401  (loads .env / network)
         from argus.db.session import SessionLocal
-        from sqlalchemy import text
 
         with SessionLocal() as s:
             s.execute(
@@ -106,6 +113,9 @@ def notify(severity: str, message: str) -> None:
                  "p": json.dumps({"alert_key": "watchdog:restart", "message": message}, ensure_ascii=False)},
             )
             s.commit()
+        from argus.ops.heartbeat import _push_telegram
+
+        _push_telegram(f"ARGUS 看門狗\n{message}")
     except Exception as exc:
         log(f"notify failed: {str(exc)[:160]}")
 

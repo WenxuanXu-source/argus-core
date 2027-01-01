@@ -6,7 +6,9 @@ httpx 无法解析 NO_PROXY 中的裸 IPv6 地址（如 ::1）会抛 InvalidURL�
 
 import logging
 import os
-import winreg
+
+if os.name == "nt":
+    import winreg
 
 log = logging.getLogger("argus.net")
 
@@ -14,6 +16,8 @@ _configured = False
 
 
 def _read_windows_proxy() -> str | None:
+    if os.name != "nt":
+        return None
     try:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,

@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,8 @@ class Settings(BaseSettings):
 
     argus_db_url: str = "postgresql+psycopg://argus:argus@127.0.0.1:5432/argus"
     argus_data_volume: str = "H:"
+    argus_data_repo: Path = WORKSPACE_DIR / "repos" / "argus-data"
+    argus_pg_dump: str = r"E:\Postgre SQL\bin\pg_dump.exe" if os.name == "nt" else "pg_dump"
     argus_api_host: str = "127.0.0.1"
     argus_api_port: int = 8700
     ollama_url: str = "http://localhost:11434"

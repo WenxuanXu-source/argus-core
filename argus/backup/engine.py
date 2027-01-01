@@ -33,7 +33,7 @@ def backup() -> dict:
 
     env = {**os.environ, "PGPASSWORD": url.password or ""}
     cmd = [
-        "E:\\Postgre SQL\\bin\\pg_dump.exe",
+        settings.argus_pg_dump,
         "-Fc",
         "--no-owner",
         "-h", url.host or "127.0.0.1",

@@ -14,8 +14,8 @@ from argus.backup import engine as backup
 from argus.collectors import crypto, equity, fred, metals, news, polymarket, us_equity
 from argus.processing import quality
 from argus.publish import engine as publish
-from argus.stock import outlook as stock_outlook
 from argus.scheduler.executor import run_idempotent
+from argus.stock import outlook as stock_outlook
 
 log = logging.getLogger("argus.scheduler.jobs")
 
@@ -35,6 +35,15 @@ def run_fred(force: bool = False) -> str:
 def run_equity(force: bool = False) -> str:
     now = datetime.now(timezone.utc)
     return run_idempotent("collect.equity", _key("equity", now, "%Y-%m-%d", force), equity.collect)
+
+
+def run_equity_intraday(force: bool = False) -> str:
+    now = datetime.now(timezone.utc)
+    return run_idempotent(
+        "collect.equity_intraday",
+        _key("equity_intraday", now, "%Y-%m-%dT%H:%M", force),
+        equity.collect_intraday,
+    )
 
 
 def run_stock_outlook(force: bool = False) -> str:
@@ -220,6 +229,12 @@ def register(sched: BackgroundScheduler) -> None:
     sched.add_job(run_fred, CronTrigger(hour=14, minute=0), id="job.fred", replace_existing=True)
     sched.add_job(run_equity, CronTrigger(hour=22, minute=30), id="job.equity", replace_existing=True)
     sched.add_job(
+        run_equity_intraday,
+        CronTrigger(day_of_week="mon-fri", hour="13-21", minute="*/15"),
+        id="job.equity_intraday",
+        replace_existing=True,
+    )
+    sched.add_job(
         run_stock_outlook, CronTrigger(hour=22, minute=50), id="job.stock_outlook", replace_existing=True
     )
     sched.add_job(
@@ -237,7 +252,7 @@ def register(sched: BackgroundScheduler) -> None:
     )
     sched.add_job(run_news, IntervalTrigger(minutes=30), id="job.news", replace_existing=True)
     sched.add_job(run_metals, IntervalTrigger(hours=12), id="job.metals", replace_existing=True)
-    sched.add_job(run_publish, IntervalTrigger(minutes=30), id="job.publish", replace_existing=True)
+    sched.add_job(run_publish, IntervalTrigger(minutes=15), id="job.publish", replace_existing=True)
     sched.add_job(
         run_backup, CronTrigger(hour=16, minute=0), id="job.backup", replace_existing=True
     )

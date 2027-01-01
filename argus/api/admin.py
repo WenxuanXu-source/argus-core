@@ -238,7 +238,7 @@ class RunJobReq(BaseModel):
 
 
 ALLOWED_JOBS = {
-    "fred", "equity", "us_equity", "crypto_klines", "crypto_derivatives", "coingecko", "polymarket",
+    "fred", "equity", "equity_intraday", "us_equity", "crypto_klines", "crypto_derivatives", "coingecko", "polymarket",
     "news", "metals", "publish", "backup", "quality", "storage",
     "agents", "predictions", "stock_outlook", "evaluate", "paper", "risk_check", "backtests", "rd", "aie",
     "heartbeat",
