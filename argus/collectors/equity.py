@@ -66,19 +66,42 @@ def collect() -> dict:
 def collect_intraday() -> dict:
     symbols = FOCUS_SYMBOLS + ("SPY",)
     frames = _download_yfinance_batch(symbols)
-    stats = {"symbols": len(symbols), "succeeded": 0, "failed": 0, "bars": 0}
+    stats = {
+        "symbols": len(symbols),
+        "succeeded": 0,
+        "failed": 0,
+        "bars": 0,
+        "single_recovered": 0,
+        "fallback": 0,
+    }
+    single_requests = 0
+    failed_symbols = []
     for symbol in symbols:
         name, cls = SYMBOLS[symbol]
         frame = frames.get(symbol)
+        source = SOURCE_ID
+        if frame is None or frame.empty:
+            single_requests += 1
+            frame = _download_yfinance(symbol, period="5d")
+            if not frame.empty:
+                stats["single_recovered"] += 1
+        if frame is None or frame.empty:
+            frame = _download_stooq(symbol).tail(5)
+            source = FALLBACK_SOURCE
+            if not frame.empty:
+                stats["fallback"] += 1
         if frame is None or frame.empty:
             stats["failed"] += 1
+            failed_symbols.append(symbol)
             continue
         asset_id = upsert_asset(symbol, cls, name, exchange="US")
-        stats["bars"] += _store_bars(asset_id, frame, SOURCE_ID)
+        stats["bars"] += _store_bars(asset_id, frame, source)
         stats["succeeded"] += 1
     status = (
         "ok"
         if stats["succeeded"] == len(symbols)
+        and not stats["single_recovered"]
+        and not stats["fallback"]
         else "degraded"
         if stats["succeeded"]
         else "down"
@@ -87,8 +110,18 @@ def collect_intraday() -> dict:
         INTRADAY_HEALTH_SOURCE,
         status,
         last_update=utcnow() if stats["succeeded"] else None,
-        api_usage={"symbols": len(symbols), "batch_requests": 1},
-        coverage={"succeeded": stats["succeeded"], "failed": stats["failed"]},
+        api_usage={
+            "symbols": len(symbols),
+            "batch_requests": 1,
+            "single_requests": single_requests,
+        },
+        coverage={
+            "succeeded": stats["succeeded"],
+            "failed": stats["failed"],
+            "single_recovered": stats["single_recovered"],
+            "fallback": stats["fallback"],
+            "failed_symbols": failed_symbols,
+        },
     )
     return stats
 
@@ -117,10 +150,16 @@ def _download_yfinance_batch(symbols: tuple[str, ...]) -> dict[str, pd.DataFrame
     }
 
 
-def _download_yfinance(symbol: str) -> pd.DataFrame:
+def _download_yfinance(symbol: str, period: str = "5y") -> pd.DataFrame:
     try:
         df = yf.download(
-            symbol, period="5y", interval="1d", auto_adjust=True, progress=False, threads=False
+            symbol,
+            period=period,
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
+            threads=False,
+            timeout=20,
         )
     except Exception as exc:  # yfinance 抛错类型繁杂，统一兜底
         log.warning("yfinance failed for %s: %s", symbol, exc)

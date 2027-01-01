@@ -232,8 +232,83 @@ def test_intraday_collection_uses_one_batch_and_updates_current_bars(monkeypatch
 
     stats = equity.collect_intraday()
 
-    assert stats == {"symbols": 9, "succeeded": 9, "failed": 0, "bars": 9}
+    assert stats == {
+        "symbols": 9,
+        "succeeded": 9,
+        "failed": 0,
+        "bars": 9,
+        "single_recovered": 0,
+        "fallback": 0,
+    }
     assert calls[0][0][:2] == ("yfinance_intraday", "ok")
+
+
+def test_intraday_recovers_missing_batch_symbol_with_single_request(monkeypatch):
+    frame = pd.DataFrame(
+        {"Open": [100.0], "High": [103.0], "Low": [99.0], "Close": [102.0], "Volume": [1000.0]},
+        index=[pd.Timestamp("2027-01-04", tz="UTC")],
+    )
+    calls = []
+    monkeypatch.setattr(
+        equity,
+        "_download_yfinance_batch",
+        lambda symbols: {s: frame for s in symbols if s != "AAPL"},
+    )
+    monkeypatch.setattr(
+        equity,
+        "_download_yfinance",
+        lambda symbol, period="5y": frame if (symbol, period) == ("AAPL", "5d") else pd.DataFrame(),
+    )
+    monkeypatch.setattr(equity, "_download_stooq", lambda _symbol: pd.DataFrame())
+    monkeypatch.setattr(equity, "upsert_asset", lambda *_args, **_kwargs: 7)
+    monkeypatch.setattr(equity, "_store_bars", lambda *_args: 1)
+    monkeypatch.setattr(equity, "record_source_health", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    stats = equity.collect_intraday()
+
+    assert stats["succeeded"] == 9
+    assert stats["failed"] == 0
+    assert stats["single_recovered"] == 1
+    assert stats["fallback"] == 0
+    assert calls[0][0][:2] == ("yfinance_intraday", "degraded")
+    assert calls[0][1]["api_usage"]["single_requests"] == 1
+    assert calls[0][1]["coverage"]["failed_symbols"] == []
+
+
+def test_intraday_uses_only_recent_stooq_rows_as_last_resort(monkeypatch):
+    index = pd.date_range("2026-12-24", periods=8, tz="UTC")
+    fallback = pd.DataFrame(
+        {"Open": 100.0, "High": 103.0, "Low": 99.0, "Close": 102.0, "Volume": 1000.0},
+        index=index,
+    )
+    stored = []
+    calls = []
+    monkeypatch.setattr(equity, "_download_yfinance_batch", lambda _symbols: {})
+    monkeypatch.setattr(equity, "_download_yfinance", lambda *_args, **_kwargs: pd.DataFrame())
+    monkeypatch.setattr(
+        equity,
+        "_download_stooq",
+        lambda symbol: fallback if symbol == "AAPL" else pd.DataFrame(),
+    )
+    monkeypatch.setattr(equity, "upsert_asset", lambda *_args, **_kwargs: 7)
+    monkeypatch.setattr(
+        equity,
+        "_store_bars",
+        lambda _asset_id, frame, source: stored.append((frame, source)) or len(frame),
+    )
+    monkeypatch.setattr(equity, "record_source_health", lambda *args, **kwargs: calls.append((args, kwargs)))
+
+    stats = equity.collect_intraday()
+
+    assert stats["succeeded"] == 1
+    assert stats["failed"] == 8
+    assert stats["fallback"] == 1
+    assert len(stored) == 1
+    assert stored[0][1] == "stooq"
+    pd.testing.assert_frame_equal(stored[0][0], fallback.tail(5))
+    assert calls[0][1]["coverage"]["failed_symbols"] == [
+        "SOXL", "INTC", "ASML", "TSLA", "SNDK", "SPCX", "NVDA", "SPY"
+    ]
 
 
 def test_store_bars_upserts_ohlcv_for_intraday_refresh(monkeypatch):
